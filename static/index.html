@@ -53,6 +53,12 @@
                     </span>
                     Custom Finding
                 </button>
+                <button class="btn btn-secondary btn-xs" id="btn-open-correlation" title="View Finding Clusters & Alert Deduplication">
+                    <span class="icon">
+                        <svg viewBox="0 0 24 24"><circle cx="18" cy="5" r="3"></circle><circle cx="6" cy="12" r="3"></circle><circle cx="18" cy="19" r="3"></circle><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"></line><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"></line></svg>
+                    </span>
+                    Root-Cause Clusters
+                </button>
                 <button class="btn btn-secondary btn-xs" id="btn-export-menu">
                     <span class="icon">
                         <svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
@@ -249,6 +255,10 @@
                         <button class="tab-nav-btn" data-tab="tab-taxonomy" role="tab" aria-selected="false">
                             <span class="icon"><svg viewBox="0 0 24 24"><polygon points="12 2 2 7 12 12 22 7 12 2"></polygon><polyline points="2 17 12 22 22 17"></polyline><polyline points="2 12 12 17 22 12"></polyline></svg></span>
                             Taxonomy & Governance
+                        </button>
+                        <button class="tab-nav-btn" data-tab="tab-correlation" role="tab" aria-selected="false">
+                            <span class="icon"><svg viewBox="0 0 24 24"><circle cx="18" cy="5" r="3"></circle><circle cx="6" cy="12" r="3"></circle><circle cx="18" cy="19" r="3"></circle><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"></line><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"></line></svg></span>
+                            Root-Cause Cluster
                         </button>
                     </nav>
 
@@ -449,6 +459,46 @@
                                     <div class="taxonomy-tag-wrap" id="insp-mitre">
                                         <span class="taxonomy-pill">Pending</span>
                                     </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- 6. ROOT-CAUSE CLUSTER VIEW -->
+                        <div class="tab-content-panel" id="tab-correlation" role="tabpanel">
+                            <div class="section-card">
+                                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+                                    <span class="section-header-title" style="margin-bottom: 0;">
+                                        <span class="icon"><svg viewBox="0 0 24 24"><circle cx="18" cy="5" r="3"></circle><circle cx="6" cy="12" r="3"></circle><circle cx="18" cy="19" r="3"></circle><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"></line><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"></line></svg></span>
+                                        Root-Cause Finding Cluster
+                                    </span>
+                                    <span class="metric-badge badge-critical" id="insp-cluster-type-badge">PENDING</span>
+                                </div>
+                                <p class="section-lead-text" id="insp-cluster-title">Run correlation to group findings into unified root causes.</p>
+                            </div>
+
+                            <div class="section-card" style="border-left: 3px solid #10b981; background: rgba(16, 185, 129, 0.05);">
+                                <span class="section-header-title" style="color: #10b981;">
+                                    <span class="icon"><svg viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg></span>
+                                    Unified Single-Point Remediation Strategy
+                                </span>
+                                <p class="section-lead-text" id="insp-cluster-unified-fix" style="color: #e2e8f0;">Patch once at the root to resolve all constituent alerts across the fleet.</p>
+                            </div>
+
+                            <div class="two-col-grid">
+                                <div class="subcard">
+                                    <span class="subcard-label">Shared Vulnerability Mechanism</span>
+                                    <p class="subcard-body" id="insp-cluster-mechanism">Evaluating shared packages, base images, and configs...</p>
+                                </div>
+                                <div class="subcard">
+                                    <span class="subcard-label">Fleet Blast Radius (Deduplicated)</span>
+                                    <p class="subcard-body" id="insp-cluster-blast-radius">Calculating asset spread and exposure boundaries...</p>
+                                </div>
+                            </div>
+
+                            <div class="section-card">
+                                <span class="section-header-title">Constituent Correlated Findings in Cluster</span>
+                                <div id="insp-cluster-members-list" style="display: flex; flex-direction: column; gap: 8px; margin-top: 8px;">
+                                    <p style="color: var(--text-muted); font-size: 11.5px;">No cluster selected.</p>
                                 </div>
                             </div>
                         </div>
@@ -704,6 +754,57 @@
                     <div class="legal-article-box">
                         <h4>3. Regulatory Alignment</h4>
                         <p>Data handling protocols strictly conform with SOC 2 Type II, ISO/IEC 27001, GDPR Article 32, and HIPAA security rule requirements for protected digital infrastructure telemetry.</p>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- MODAL: ROOT-CAUSE CLUSTERS & DEDUPLICATION -->
+        <div class="modal-backdrop" id="correlation-modal" style="display: none;" role="dialog" aria-modal="true" aria-labelledby="corr-modal-title">
+            <div class="modal-dialog" style="max-width: 960px;">
+                <div class="modal-header-bar">
+                    <span class="modal-header-title" id="corr-modal-title">
+                        <span class="icon"><svg viewBox="0 0 24 24"><circle cx="18" cy="5" r="3"></circle><circle cx="6" cy="12" r="3"></circle><circle cx="18" cy="19" r="3"></circle><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"></line><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"></line></svg></span>
+                        Root-Cause Finding Correlation & Deduplication Engine
+                    </span>
+                    <button class="modal-close-btn" id="btn-close-correlation" aria-label="Close modal">
+                        <span class="icon"><svg viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></span>
+                    </button>
+                </div>
+                <div class="modal-body-content">
+                    <!-- Noise Reduction Ribbon -->
+                    <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 16px; background: rgba(15, 23, 42, 0.7); padding: 14px; border-radius: 8px; border: 1px solid var(--border-color);">
+                        <div>
+                            <div style="font-size: 11px; color: var(--text-muted); text-transform: uppercase; font-weight: 600;">Raw Scanner Alerts</div>
+                            <div id="corr-stat-raw" style="font-size: 22px; font-weight: 800; color: #f8fafc; margin-top: 4px;">--</div>
+                        </div>
+                        <div>
+                            <div style="font-size: 11px; color: var(--text-muted); text-transform: uppercase; font-weight: 600;">Deduplicated Clusters</div>
+                            <div id="corr-stat-clusters" style="font-size: 22px; font-weight: 800; color: #38bdf8; margin-top: 4px;">--</div>
+                        </div>
+                        <div>
+                            <div style="font-size: 11px; color: var(--text-muted); text-transform: uppercase; font-weight: 600;">Alert Noise Reduction</div>
+                            <div id="corr-stat-reduction" style="font-size: 22px; font-weight: 800; color: #10b981; margin-top: 4px;">--%</div>
+                        </div>
+                    </div>
+
+                    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px;">
+                        <div style="display: flex; gap: 8px;">
+                            <button class="btn btn-secondary btn-xs" id="btn-run-fast-cluster">
+                                <span class="icon"><svg viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg></span>
+                                ⚡ Fast Clustering
+                            </button>
+                            <button class="btn btn-primary btn-xs" id="btn-run-ai-cluster">
+                                <span class="icon"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg></span>
+                                <span id="btn-run-ai-cluster-text">🤖 Cluster with AI Narratives</span>
+                            </button>
+                        </div>
+                        <span style="font-size: 11.5px; color: var(--text-muted);">Grouping boundary: 100% Deterministic &bull; Advisory: Generative AI</span>
+                    </div>
+
+                    <!-- Clusters List Container -->
+                    <div id="corr-clusters-container" style="max-height: 480px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; padding-right: 4px;">
+                        <p style="color: var(--text-muted); font-size: 12px;">Click a button above to run finding correlation.</p>
                     </div>
                 </div>
             </div>

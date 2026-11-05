@@ -42,6 +42,8 @@ from grounding.evaluator import GroundingEvaluator
 from grounding.models import GroundingEvaluationResult
 from benchmark.runner import BenchmarkRunner
 from benchmark.metrics import ModelBenchmarkResult
+from ai_advisory.correlation import CorrelationPipeline
+from ai_advisory.models import CorrelationReport, CorrelationCluster
 
 app = FastAPI(
     title="CyberTriage AI Security Finding Analysis & Grounding API",
@@ -80,9 +82,12 @@ STATIC_PATH = os.path.join(PROJECT_ROOT, "static")
 runner = FindingsPipelineRunner()
 grounding_evaluator = GroundingEvaluator()
 benchmark_runner = BenchmarkRunner()
+correlation_pipeline = CorrelationPipeline()
 
 # In-memory store of enriched findings for interactive updates
 state: Dict[str, EnrichedFinding] = {}
+correlation_clusters: Dict[str, CorrelationCluster] = {}
+latest_correlation_report: Optional[CorrelationReport] = None
 
 
 def _init_default_findings():
@@ -340,6 +345,120 @@ async def analyze_custom(req: CustomFindingRequest):
     )
     state[custom_id] = enriched
     return enriched
+
+# ============================================================================
+# Phase 3 / Milestone 1: Finding Correlation & Deduplication Endpoints
+# ============================================================================
+
+@app.post("/api/correlation/cluster", response_model=CorrelationReport)
+async def cluster_findings(
+    items: Optional[List[Dict[str, Any]]] = None,
+    threshold: float = Query(0.65, ge=0.1, le=1.0, description="Similarity threshold for clustering")
+):
+    """
+    Deterministically cluster findings by root-cause (fast, no LLM call).
+    Uses current findings in session state if items not provided.
+    """
+    global latest_correlation_report
+    target_findings = items if items is not None else [item.finding.model_dump() for item in state.values()]
+    enrichment_map = {}
+    for fid, item in state.items():
+        prio = item.prioritization or {}
+        enrichment_map[fid] = {
+            "composite_risk_score": prio.get("composite_risk_score"),
+            "ssvc_decision": prio.get("ssvc_decision"),
+        }
+
+    pipeline = CorrelationPipeline(clusterer=correlation_pipeline.clusterer)
+    pipeline.clusterer.similarity_threshold = threshold
+    report = pipeline.clusterer.cluster_findings(target_findings, enrichment_map=enrichment_map)
+
+    correlation_clusters.clear()
+    for cl in report.clusters:
+        correlation_clusters[cl.cluster_id] = cl
+
+    latest_correlation_report = report
+    logger.info(f"Clustered {report.total_raw_findings} findings into {report.total_clusters} root-cause groups ({report.noise_reduction_percentage}% noise reduction).")
+    return report
+
+
+@app.post("/api/correlation/cluster-with-narrative", response_model=CorrelationReport)
+async def cluster_findings_with_narrative(
+    items: Optional[List[Dict[str, Any]]] = None,
+    threshold: float = Query(0.65, ge=0.1, le=1.0)
+):
+    """
+    Cluster findings deterministically and generate grounded AI root-cause narratives,
+    fleet-wide blast radius calculations, and unified remediation strategies.
+    """
+    global latest_correlation_report
+    target_findings = items if items is not None else [item.finding.model_dump() for item in state.values()]
+    enrichment_map = {}
+    for fid, item in state.items():
+        prio = item.prioritization or {}
+        enrichment_map[fid] = {
+            "composite_risk_score": prio.get("composite_risk_score"),
+            "ssvc_decision": prio.get("ssvc_decision"),
+        }
+
+    correlation_pipeline.clusterer.similarity_threshold = threshold
+    report = await correlation_pipeline.correlate_async(
+        findings=target_findings,
+        enrichment_map=enrichment_map,
+        generate_narratives=True
+    )
+
+    correlation_clusters.clear()
+    for cl in report.clusters:
+        correlation_clusters[cl.cluster_id] = cl
+
+    latest_correlation_report = report
+    return report
+
+
+@app.get("/api/correlation/clusters", response_model=CorrelationReport)
+async def get_correlation_clusters():
+    """Retrieve the latest finding correlation report and root-cause clusters."""
+    global latest_correlation_report
+    if latest_correlation_report is not None:
+        return latest_correlation_report
+
+    # Generate initial clusters on demand
+    target_findings = [item.finding.model_dump() for item in state.values()]
+    enrichment_map = {
+        fid: {
+            "composite_risk_score": (item.prioritization or {}).get("composite_risk_score"),
+            "ssvc_decision": (item.prioritization or {}).get("ssvc_decision"),
+        }
+        for fid, item in state.items()
+    }
+    report = correlation_pipeline.correlate_sync(
+        findings=target_findings,
+        enrichment_map=enrichment_map,
+        generate_narratives=True
+    )
+    correlation_clusters.clear()
+    for cl in report.clusters:
+        correlation_clusters[cl.cluster_id] = cl
+
+    latest_correlation_report = report
+    return report
+
+
+@app.get("/api/correlation/clusters/{cluster_id}")
+async def get_correlation_cluster(cluster_id: str):
+    """Retrieve details and constituent findings for a specific cluster."""
+    cid = cluster_id.upper()
+    if cid not in correlation_clusters:
+        raise HTTPException(status_code=404, detail=f"Correlation cluster '{cluster_id}' not found")
+    
+    cl = correlation_clusters[cid]
+    member_records = [state[fid].model_dump(mode="json") for fid in cl.finding_ids if fid in state]
+    return {
+        "cluster": cl.model_dump(mode="json"),
+        "findings": member_records
+    }
+
 
 # Grounding & Schema Endpoints
 @app.post("/api/grounding/evaluate", response_model=GroundingEvaluationResult)

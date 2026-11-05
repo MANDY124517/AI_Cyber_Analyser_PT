@@ -278,3 +278,13 @@ class BatchReport(BaseModel):
     generated_at: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
     metrics: BatchReportMetrics
     findings: List[EnrichedFinding]
+
+
+# Milestone 1 Finding Correlation Models re-exported
+from ai_advisory.models import (
+    RootCauseType,
+    CorrelationNarrative,
+    CorrelationCluster,
+    CorrelationReport,
+)
+

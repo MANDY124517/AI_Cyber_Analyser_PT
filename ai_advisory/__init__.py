@@ -10,6 +10,10 @@ from .models import (
     AdvisoryNarrative,
     AdvisoryFindingReport,
     AdvisoryBatchReport,
+    RootCauseType,
+    CorrelationNarrative,
+    CorrelationCluster,
+    CorrelationReport,
 )
 from .pipeline import AIAdvisoryPipeline
 
@@ -20,5 +24,9 @@ __all__ = [
     "AdvisoryNarrative",
     "AdvisoryFindingReport",
     "AdvisoryBatchReport",
+    "RootCauseType",
+    "CorrelationNarrative",
+    "CorrelationCluster",
+    "CorrelationReport",
     "AIAdvisoryPipeline",
 ]

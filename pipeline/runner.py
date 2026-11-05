@@ -66,9 +66,19 @@ class FindingsPipelineRunner:
 
     def load_findings(self) -> List[SecurityFinding]:
         """Load raw findings from disk."""
-        if not os.path.exists(self.data_path):
+        resolved_path = self.data_path
+        if not os.path.exists(resolved_path):
+            candidate = os.path.join(repo_root, "data", "findings.json")
+            if os.path.exists(candidate):
+                resolved_path = candidate
+            else:
+                candidate2 = os.path.join(os.path.dirname(__file__), "..", "data", "findings.json")
+                if os.path.exists(candidate2):
+                    resolved_path = candidate2
+
+        if not os.path.exists(resolved_path):
             raise FileNotFoundError(f"Dataset not found at {self.data_path}")
-        with open(self.data_path, "r", encoding="utf-8") as f:
+        with open(resolved_path, "r", encoding="utf-8") as f:
             raw_data = json.load(f)
         self.cached_findings = [SecurityFinding.model_validate(item) for item in raw_data]
         return self.cached_findings

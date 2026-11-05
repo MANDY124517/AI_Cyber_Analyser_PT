@@ -294,6 +294,61 @@ async def cmd_batch(args):
             f.write(runner.export_html(report))
         console.print(f"[bold green]HTML dashboard report exported to:[/] [cyan]{path}[/]")
 
+def cmd_correlate(args):
+    """Cluster findings by root cause and generate deduplicated AI advisory narratives."""
+    from ai_advisory.correlation import CorrelationPipeline
+    runner = FindingsPipelineRunner(data_path=args.data)
+    findings = runner.load_findings()
+
+    console.print(f"\n[bold cyan]🔗 Ingested {len(findings)} findings for correlation & deduplication...[/]")
+    pipeline = CorrelationPipeline()
+    report = pipeline.correlate_sync(findings, generate_narratives=not args.no_narrative)
+
+    console.print(f"\n[bold green]✅ Clustered {report.total_raw_findings} findings into {report.total_clusters} Root-Cause Groups![/]")
+    console.print(f"[bold yellow]📊 Alert Noise Reduction:[/] [bold green]{report.noise_reduction_percentage}%[/]\n")
+
+    table = Table(title="🔗 Root-Cause Finding Clusters", show_lines=True)
+    table.add_column("Cluster ID", style="bold cyan", width=11)
+    table.add_column("Root Cause Title", style="white", min_width=30)
+    table.add_column("Type", style="magenta", width=24)
+    table.add_column("Count", justify="center", width=7)
+    table.add_column("Assets", style="yellow", width=22)
+    table.add_column("Max Sev", justify="center", width=12)
+    table.add_column("Risk", justify="center", style="bold red", width=7)
+
+    for cl in report.clusters:
+        sev_style = get_severity_style(cl.max_severity)
+        assets_str = ", ".join(cl.affected_assets[:2])
+        if len(cl.affected_assets) > 2:
+            assets_str += f" (+{len(cl.affected_assets)-2})"
+
+        table.add_row(
+            cl.cluster_id,
+            cl.title,
+            cl.root_cause_type,
+            str(cl.total_findings),
+            assets_str,
+            f"[{sev_style}]{cl.max_severity}[/]",
+            f"{cl.max_composite_risk:.0f}"
+        )
+
+    console.print(table)
+
+    # Print detailed narratives
+    for cl in report.clusters:
+        if cl.narrative:
+            console.print(f"\n[bold cyan]━━━ {cl.cluster_id}: {cl.title} ━━━[/]")
+            console.print(f"[bold yellow]Root Cause:[/] {cl.narrative.root_cause_summary}")
+            console.print(f"[bold white]Shared Mechanism:[/] {cl.narrative.shared_mechanism}")
+            console.print(f"[bold green]Unified Fix Strategy:[/] {cl.narrative.unified_remediation_strategy}")
+            console.print(f"[bold magenta]Priority Guidance:[/] {cl.narrative.priority_guidance}")
+
+    if args.export:
+        with open(args.export, "w", encoding="utf-8") as f:
+            f.write(report.model_dump_json(indent=2))
+        console.print(f"\n[bold green]Exported correlation report to:[/] [cyan]{args.export}[/]")
+
+
 def main():
     parser = argparse.ArgumentParser(description="Cybersecurity AI Findings Analysis & Benchmark CLI")
     parser.add_argument("--data", default="data/findings.json", help="Path to findings dataset JSON")
@@ -339,6 +394,12 @@ def main():
     p_batch.add_argument("--output", default=None, help="Output file path")
     p_batch.add_argument("--format", default="json", choices=["json", "markdown", "html"], help="Export format")
     p_batch.set_defaults(func=lambda args: asyncio.run(cmd_batch(args)))
+
+    # correlate
+    p_corr = subparsers.add_parser("correlate", help="Cluster findings by root cause and generate deduplicated AI narratives")
+    p_corr.add_argument("--export", default=None, help="Export correlation report JSON to path")
+    p_corr.add_argument("--no-narrative", action="store_true", help="Skip AI narrative generation (clustering only)")
+    p_corr.set_defaults(func=cmd_correlate)
 
     args = parser.parse_args()
     args.func(args)

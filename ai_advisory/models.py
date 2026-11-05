@@ -113,3 +113,64 @@ class AdvisoryBatchReport(BaseModel):
     cisa_kev_active_count: int
     high_epss_count: int
     findings: List[AdvisoryFindingReport]
+
+
+# ============================================================================
+# Phase 3 / Milestone 1: Finding Correlation & Deduplication Models
+# ============================================================================
+
+class RootCauseType(str):
+    SHARED_VULNERABLE_PACKAGE = "SHARED_VULNERABLE_PACKAGE"
+    SHARED_INFRASTRUCTURE_MISCONFIG = "SHARED_INFRASTRUCTURE_MISCONFIG"
+    SHARED_CODEBASE_FLAW = "SHARED_CODEBASE_FLAW"
+    COMMON_EXPOSED_SERVICE = "COMMON_EXPOSED_SERVICE"
+    SYSTEMIC_VULNERABILITY_PATTERN = "SYSTEMIC_VULNERABILITY_PATTERN"
+
+
+class CorrelationNarrative(BaseModel):
+    """Schema-constrained AI narrative for a finding cluster."""
+    root_cause_summary: str = Field(..., description="Plain-language explanation of the core shared defect")
+    shared_mechanism: str = Field(..., description="Underlying library, base image, or misconfiguration driving the flaw")
+    blast_radius_summary: str = Field(..., description="Deduplicated impact scope across assets and environments")
+    unified_remediation_strategy: str = Field(..., description="Singular fix strategy addressing all instances at once")
+    priority_guidance: str = Field(..., description="Actionable recommendation for engineering triage and SLAs")
+
+
+class CorrelationCluster(BaseModel):
+    """Deterministic cluster of correlated findings sharing a root cause."""
+    cluster_id: str = Field(..., description="Unique cluster ID (e.g. CORR-001)")
+    title: str = Field(..., description="Descriptive human-readable cluster title")
+    root_cause_type: Literal[
+        "SHARED_VULNERABLE_PACKAGE",
+        "SHARED_INFRASTRUCTURE_MISCONFIG",
+        "SHARED_CODEBASE_FLAW",
+        "COMMON_EXPOSED_SERVICE",
+        "SYSTEMIC_VULNERABILITY_PATTERN"
+    ] = Field(..., description="Categorical root cause taxonomy")
+    cve_id: Optional[str] = Field(None, description="Shared CVE identifier if applicable")
+    cwe_id: Optional[str] = Field(None, description="Shared CWE or category type")
+    affected_component: Optional[str] = Field(None, description="Shared package, library, or component")
+    finding_ids: List[str] = Field(default_factory=list, description="IDs of constituent findings")
+    total_findings: int = Field(..., description="Number of findings grouped in this cluster")
+    affected_assets: List[str] = Field(default_factory=list, description="Deduplicated list of affected assets")
+    max_severity: Literal["CRITICAL", "HIGH", "MEDIUM", "LOW", "INFORMATIONAL"] = Field(
+        ..., description="Highest severity among member findings"
+    )
+    max_composite_risk: float = Field(..., description="Highest deterministic composite risk score in cluster")
+    highest_ssvc_decision: Literal["ACT", "ATTEND", "TRACK_STAR", "TRACK"] = Field(
+        ..., description="Most critical SSVC decision state among members"
+    )
+    narrative: Optional[CorrelationNarrative] = Field(None, description="Grounded AI root-cause narrative")
+
+
+class CorrelationReport(BaseModel):
+    """Complete correlation and deduplication report."""
+    report_title: str = "Finding Correlation & Root-Cause Deduplication Report"
+    generated_at: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
+    total_raw_findings: int = Field(..., description="Raw count of input findings")
+    total_clusters: int = Field(..., description="Deduplicated count of root-cause clusters")
+    noise_reduction_percentage: float = Field(
+        ..., description="Percentage reduction in triage alerts: 100 * (1 - clusters/raw)"
+    )
+    clusters: List[CorrelationCluster] = Field(default_factory=list, description="Deduplicated root-cause clusters")
+

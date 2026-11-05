@@ -116,6 +116,28 @@ const privacyModal = document.getElementById('privacy-modal');
 const btnOpenPrivacy = document.getElementById('btn-open-privacy');
 const btnClosePrivacy = document.getElementById('btn-close-privacy');
 
+// Correlation Elements
+const correlationModal = document.getElementById('correlation-modal');
+const btnOpenCorrelation = document.getElementById('btn-open-correlation');
+const btnCloseCorrelation = document.getElementById('btn-close-correlation');
+const btnRunFastCluster = document.getElementById('btn-run-fast-cluster');
+const btnRunAiCluster = document.getElementById('btn-run-ai-cluster');
+const btnRunAiClusterText = document.getElementById('btn-run-ai-cluster-text');
+const corrStatRaw = document.getElementById('corr-stat-raw');
+const corrStatClusters = document.getElementById('corr-stat-clusters');
+const corrStatReduction = document.getElementById('corr-stat-reduction');
+const corrClustersContainer = document.getElementById('corr-clusters-container');
+
+// Inspector Correlation Tab Elements
+const inspClusterTypeBadge = document.getElementById('insp-cluster-type-badge');
+const inspClusterTitle = document.getElementById('insp-cluster-title');
+const inspClusterUnifiedFix = document.getElementById('insp-cluster-unified-fix');
+const inspClusterMechanism = document.getElementById('insp-cluster-mechanism');
+const inspClusterBlastRadius = document.getElementById('insp-cluster-blast-radius');
+const inspClusterMembersList = document.getElementById('insp-cluster-members-list');
+
+let cachedCorrelationReport = null;
+
 // Tabs
 const tabNavBtns = document.querySelectorAll('.tab-nav-btn');
 const tabContentPanels = document.querySelectorAll('.tab-content-panel');
@@ -401,8 +423,27 @@ function setupEventListeners() {
     btnOpenPrivacy.addEventListener('click', () => openModal(privacyModal));
     btnClosePrivacy.addEventListener('click', () => closeModal(privacyModal));
 
+    // Correlation Modal Events
+    if (btnOpenCorrelation) {
+        btnOpenCorrelation.addEventListener('click', () => {
+            openModal(correlationModal);
+            if (!cachedCorrelationReport) {
+                runCorrelation(false);
+            }
+        });
+    }
+    if (btnCloseCorrelation) {
+        btnCloseCorrelation.addEventListener('click', () => closeModal(correlationModal));
+    }
+    if (btnRunFastCluster) {
+        btnRunFastCluster.addEventListener('click', () => runCorrelation(false));
+    }
+    if (btnRunAiCluster) {
+        btnRunAiCluster.addEventListener('click', () => runCorrelation(true));
+    }
+
     // Close on backdrop click
-    [importModal, sandboxModal, exportModal, logsModal, tosModal, privacyModal].forEach(modal => {
+    [importModal, sandboxModal, exportModal, logsModal, tosModal, privacyModal, correlationModal].forEach(modal => {
         if (modal) {
             modal.addEventListener('click', (e) => {
                 if (e.target === modal) closeModal(modal);
@@ -819,6 +860,9 @@ function renderInspector(item) {
         inspMitre.innerHTML = '<span class="taxonomy-pill">Pending</span>';
         inspModel.textContent = 'ai-cyber-analyzer-v1';
     }
+
+    // Populate Milestone 1 Correlation tab
+    updateFindingClusterTab(f.id);
 }
 
 function formatText(str) {
@@ -840,4 +884,181 @@ function escapeHtml(str) {
     if (!str) return '';
     return str.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
+
+// ============================================================================
+// Phase 3 / Milestone 1: Finding Correlation & Deduplication UI Logic
+// ============================================================================
+
+async function runCorrelation(withNarratives = false) {
+    if (btnRunAiCluster && withNarratives) {
+        btnRunAiCluster.disabled = true;
+        if (btnRunAiClusterText) btnRunAiClusterText.textContent = 'Analyzing Root Causes...';
+    }
+    if (btnRunFastCluster && !withNarratives) {
+        btnRunFastCluster.disabled = true;
+        btnRunFastCluster.textContent = 'Clustering...';
+    }
+
+    try {
+        const endpoint = withNarratives ? '/api/correlation/cluster-with-narrative' : '/api/correlation/cluster';
+        const resp = await fetch(endpoint, { method: 'POST' });
+        if (!resp.ok) throw new Error('Correlation failed');
+        const report = await resp.json();
+        cachedCorrelationReport = report;
+        renderCorrelationModal(report);
+
+        if (selectedFindingId) {
+            updateFindingClusterTab(selectedFindingId);
+        }
+    } catch (err) {
+        console.error('Correlation error:', err);
+        alert('Failed to run finding correlation. Check server logs.');
+    } finally {
+        if (btnRunAiCluster) {
+            btnRunAiCluster.disabled = false;
+            if (btnRunAiClusterText) btnRunAiClusterText.textContent = '🤖 Cluster with AI Narratives';
+        }
+        if (btnRunFastCluster) {
+            btnRunFastCluster.disabled = false;
+            btnRunFastCluster.textContent = '⚡ Fast Clustering';
+        }
+    }
+}
+
+function renderCorrelationModal(report) {
+    if (!report) return;
+    if (corrStatRaw) corrStatRaw.textContent = report.total_raw_findings;
+    if (corrStatClusters) corrStatClusters.textContent = report.total_clusters;
+    if (corrStatReduction) corrStatReduction.textContent = `${report.noise_reduction_percentage}%`;
+
+    if (!corrClustersContainer) return;
+    corrClustersContainer.innerHTML = '';
+
+    if (!report.clusters || report.clusters.length === 0) {
+        corrClustersContainer.innerHTML = '<p style="color: var(--text-muted); font-size: 12px;">No clusters found.</p>';
+        return;
+    }
+
+    report.clusters.forEach(cl => {
+        const card = document.createElement('div');
+        card.style.cssText = 'background: rgba(30, 41, 59, 0.7); border: 1px solid var(--border-color); border-radius: 8px; padding: 14px; display: flex; flex-direction: column; gap: 8px; transition: border-color 0.15s;';
+        card.addEventListener('mouseenter', () => card.style.borderColor = 'var(--accent-primary, #38bdf8)');
+        card.addEventListener('mouseleave', () => card.style.borderColor = 'var(--border-color)');
+
+        const sevBadgeClass = cl.max_severity === 'CRITICAL' ? 'badge-critical' : (cl.max_severity === 'HIGH' ? 'badge-high' : 'badge-medium');
+        const cveTag = cl.cve_id ? `<span class="taxonomy-pill" style="color: #f59e0b; border-color: rgba(245, 158, 11, 0.4);">${escapeHtml(cl.cve_id)}</span>` : '';
+        const compTag = cl.affected_component ? `<span class="taxonomy-pill" style="color: #38bdf8; border-color: rgba(56, 189, 248, 0.4);">${escapeHtml(cl.affected_component)}</span>` : '';
+
+        let narrativeHtml = '';
+        if (cl.narrative) {
+            narrativeHtml = `
+                <div style="background: rgba(16, 185, 129, 0.08); border-left: 3px solid #10b981; padding: 10px; border-radius: 4px; margin-top: 6px;">
+                    <div style="font-size: 11px; font-weight: 700; color: #10b981; margin-bottom: 4px;">UNIFIED REMEDIATION STRATEGY:</div>
+                    <div style="font-size: 12px; color: #e2e8f0; line-height: 1.4;">${escapeHtml(cl.narrative.unified_remediation_strategy)}</div>
+                    <div style="font-size: 11px; color: var(--text-muted); margin-top: 6px;"><strong>Root Cause:</strong> ${escapeHtml(cl.narrative.root_cause_summary)}</div>
+                </div>
+            `;
+        }
+
+        const assetsChips = cl.affected_assets.map(a => `<span class="taxonomy-pill" style="font-size: 10px;">${escapeHtml(a)}</span>`).join(' ');
+
+        const findingButtons = cl.finding_ids.map(fid => {
+            return `<button class="btn btn-secondary btn-xs" style="padding: 2px 8px; font-size: 10px;" onclick="navigateToFinding('${fid}')">${fid}</button>`;
+        }).join(' ');
+
+        card.innerHTML = `
+            <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 8px;">
+                <div>
+                    <span style="font-weight: 700; color: #38bdf8; font-size: 13px; margin-right: 6px;">[${cl.cluster_id}]</span>
+                    <span style="font-weight: 600; color: #f8fafc; font-size: 13px;">${escapeHtml(cl.title)}</span>
+                </div>
+                <div style="display: flex; gap: 6px; align-items: center;">
+                    <span class="metric-badge ${sevBadgeClass}">${cl.max_severity}</span>
+                    <span class="metric-badge" style="background: rgba(99, 102, 241, 0.2); color: #818cf8; border: 1px solid rgba(99, 102, 241, 0.4);">${cl.root_cause_type.replace(/_/g, ' ')}</span>
+                </div>
+            </div>
+            <div style="display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 2px;">
+                ${cveTag}
+                ${compTag}
+                <span style="font-size: 11px; color: var(--text-muted);">${cl.total_findings} finding(s) across ${cl.affected_assets.length} asset(s)</span>
+            </div>
+            <div style="display: flex; flex-wrap: wrap; gap: 4px; margin-top: 2px;">
+                ${assetsChips}
+            </div>
+            ${narrativeHtml}
+            <div style="display: flex; align-items: center; gap: 6px; margin-top: 6px; padding-top: 6px; border-top: 1px solid rgba(255, 255, 255, 0.05);">
+                <span style="font-size: 10.5px; color: var(--text-muted); font-weight: 600;">Constituent Findings:</span>
+                ${findingButtons}
+            </div>
+        `;
+
+        corrClustersContainer.appendChild(card);
+    });
+}
+
+function navigateToFinding(findingId) {
+    if (correlationModal) closeModal(correlationModal);
+    const item = allFindings.find(f => f.finding.id === findingId);
+    if (item) {
+        selectedFindingId = findingId;
+        renderFindingsList();
+        renderInspector(item);
+    }
+}
+
+async function updateFindingClusterTab(findingId) {
+    if (!inspClusterTitle) return;
+
+    if (!cachedCorrelationReport) {
+        try {
+            const resp = await fetch('/api/correlation/clusters');
+            if (resp.ok) {
+                cachedCorrelationReport = await resp.json();
+            }
+        } catch (e) {}
+    }
+
+    if (!cachedCorrelationReport || !cachedCorrelationReport.clusters) return;
+
+    const cluster = cachedCorrelationReport.clusters.find(cl => cl.finding_ids.includes(findingId));
+    if (!cluster) {
+        inspClusterTitle.textContent = 'This finding is unique and not correlated with other fleet findings.';
+        if (inspClusterTypeBadge) inspClusterTypeBadge.textContent = 'ISOLATED';
+        if (inspClusterUnifiedFix) inspClusterUnifiedFix.textContent = 'Apply standard individual remediation for this finding.';
+        if (inspClusterMechanism) inspClusterMechanism.textContent = 'No shared fleet dependency detected.';
+        if (inspClusterBlastRadius) inspClusterBlastRadius.textContent = 'Localized to the affected asset.';
+        if (inspClusterMembersList) inspClusterMembersList.innerHTML = '<p style="color: var(--text-muted); font-size: 11.5px;">No other findings linked.</p>';
+        return;
+    }
+
+    if (inspClusterTypeBadge) {
+        inspClusterTypeBadge.textContent = cluster.root_cause_type.replace(/_/g, ' ');
+    }
+    if (inspClusterTitle) {
+        inspClusterTitle.textContent = `[${cluster.cluster_id}] ${cluster.title}`;
+    }
+
+    if (cluster.narrative) {
+        if (inspClusterUnifiedFix) inspClusterUnifiedFix.textContent = formatText(cluster.narrative.unified_remediation_strategy);
+        if (inspClusterMechanism) inspClusterMechanism.textContent = formatText(cluster.narrative.shared_mechanism);
+        if (inspClusterBlastRadius) inspClusterBlastRadius.textContent = formatText(cluster.narrative.blast_radius_summary);
+    } else {
+        if (inspClusterUnifiedFix) inspClusterUnifiedFix.textContent = 'Unified fix strategy pending AI narrative generation. Click "Root-Cause Clusters" in header to generate.';
+        if (inspClusterMechanism) inspClusterMechanism.textContent = `Shared ${cluster.affected_component || cluster.cve_id || 'category'} across ${cluster.affected_assets.length} assets.`;
+        if (inspClusterBlastRadius) inspClusterBlastRadius.textContent = `Affects ${cluster.affected_assets.join(', ')}.`;
+    }
+
+    if (inspClusterMembersList) {
+        inspClusterMembersList.innerHTML = '';
+        cluster.finding_ids.forEach(fid => {
+            const btn = document.createElement('button');
+            btn.className = `btn btn-xs ${fid === findingId ? 'btn-primary' : 'btn-secondary'}`;
+            btn.style.cssText = 'padding: 4px 10px; font-size: 11px; text-align: left; justify-content: flex-start;';
+            btn.textContent = `${fid} ${fid === findingId ? '(Current Finding)' : ''}`;
+            btn.addEventListener('click', () => navigateToFinding(fid));
+            inspClusterMembersList.appendChild(btn);
+        });
+    }
+}
+
 
