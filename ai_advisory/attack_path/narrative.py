@@ -103,7 +103,8 @@ class AttackPathNarrator:
             "contents": [{"parts": [{"text": user_prompt}]}],
             "generationConfig": {"response_mime_type": "application/json", "temperature": 0.2}
         }
-        async with httpx.AsyncClient(timeout=30.0) as client:
+        timeout_cfg = httpx.Timeout(20.0, connect=3.0)
+        async with httpx.AsyncClient(timeout=timeout_cfg) as client:
             resp = await client.post(url, json=body)
             resp.raise_for_status()
             data = resp.json()
@@ -130,7 +131,8 @@ class AttackPathNarrator:
             "temperature": 0.2
         }
         headers = {"Authorization": f"Bearer {self.openai_key}"}
-        async with httpx.AsyncClient(timeout=30.0) as client:
+        timeout_cfg = httpx.Timeout(20.0, connect=3.0)
+        async with httpx.AsyncClient(timeout=timeout_cfg) as client:
             resp = await client.post(url, json=body, headers=headers)
             resp.raise_for_status()
             data = resp.json()

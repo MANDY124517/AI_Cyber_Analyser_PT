@@ -72,3 +72,4 @@ def test_api_get_attack_paths_and_detail():
     # 404 test
     not_found_resp = client.get("/api/attack-paths/PATH-NONEXISTENT")
     assert not_found_resp.status_code == 404
+

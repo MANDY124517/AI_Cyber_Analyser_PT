@@ -19,6 +19,11 @@ from .models import (
     AttackPathNarrative,
     AttackPath,
     AttackPathReport,
+    FilterOperator,
+    FilterField,
+    FilterClause,
+    StructuredFilterQuery,
+    NLQueryResult,
 )
 from .pipeline import AIAdvisoryPipeline
 
@@ -38,5 +43,10 @@ __all__ = [
     "AttackPathNarrative",
     "AttackPath",
     "AttackPathReport",
+    "FilterOperator",
+    "FilterField",
+    "FilterClause",
+    "StructuredFilterQuery",
+    "NLQueryResult",
     "AIAdvisoryPipeline",
 ]

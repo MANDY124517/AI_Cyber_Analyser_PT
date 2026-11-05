@@ -5,7 +5,9 @@ let selectedFindingId = null;
 let currentFilters = {
     search: '',
     severity: 'ALL',
-    category: 'ALL'
+    category: 'ALL',
+    nlMatchedIds: null,
+    nlFilterAST: null
 };
 
 // DOM Elements: Metrics Ribbon
@@ -156,6 +158,22 @@ const inspPathStatusText = document.getElementById('insp-path-status-text');
 const inspPathsList = document.getElementById('insp-paths-list');
 
 let cachedAttackPathsReport = null;
+
+// Milestone 3: NL-to-Filter Query Elements
+const nlQueryInput = document.getElementById('nl-query-input');
+const btnNlQuerySubmit = document.getElementById('btn-nl-query-submit');
+const btnNlQueryText = document.getElementById('btn-nl-query-text');
+const presetChips = document.querySelectorAll('.preset-chip');
+const nlFilterBanner = document.getElementById('nl-filter-banner');
+const nlBannerLatency = document.getElementById('nl-banner-latency');
+const nlBannerInterpretation = document.getElementById('nl-banner-interpretation');
+const nlBannerPills = document.getElementById('nl-banner-pills');
+const btnClearNlFilter = document.getElementById('btn-clear-nl-filter');
+
+const queryGuideModal = document.getElementById('query-guide-modal');
+const btnOpenQueryGuide = document.getElementById('btn-open-query-guide');
+const btnCloseQueryGuide = document.getElementById('btn-close-query-guide');
+const sampleQueryBtns = document.querySelectorAll('.sample-query-btn');
 
 // Tabs
 const tabNavBtns = document.querySelectorAll('.tab-nav-btn');
@@ -480,8 +498,55 @@ function setupEventListeners() {
         btnRunAiPaths.addEventListener('click', () => runAttackPaths(true));
     }
 
+    // Milestone 3: NL-to-Filter Query Events
+    if (nlQueryInput) {
+        nlQueryInput.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') {
+                e.preventDefault();
+                executeNLQuery(nlQueryInput.value);
+            }
+        });
+    }
+
+    if (btnNlQuerySubmit) {
+        btnNlQuerySubmit.addEventListener('click', () => {
+            if (nlQueryInput) executeNLQuery(nlQueryInput.value);
+        });
+    }
+
+    presetChips.forEach(chip => {
+        chip.addEventListener('click', () => {
+            const query = chip.dataset.query;
+            if (nlQueryInput) nlQueryInput.value = query;
+            executeNLQuery(query);
+        });
+    });
+
+    if (btnClearNlFilter) {
+        btnClearNlFilter.addEventListener('click', () => {
+            clearNLQueryFilter();
+        });
+    }
+
+    // NL Query Guide Modal Events
+    if (btnOpenQueryGuide) {
+        btnOpenQueryGuide.addEventListener('click', () => openModal(queryGuideModal));
+    }
+    if (btnCloseQueryGuide) {
+        btnCloseQueryGuide.addEventListener('click', () => closeModal(queryGuideModal));
+    }
+
+    sampleQueryBtns.forEach(btn => {
+        btn.addEventListener('click', () => {
+            const query = btn.dataset.query;
+            closeModal(queryGuideModal);
+            if (nlQueryInput) nlQueryInput.value = query;
+            executeNLQuery(query);
+        });
+    });
+
     // Close on backdrop click
-    [importModal, sandboxModal, exportModal, logsModal, tosModal, privacyModal, correlationModal, attackPathsModal].forEach(modal => {
+    [importModal, sandboxModal, exportModal, logsModal, tosModal, privacyModal, correlationModal, attackPathsModal, queryGuideModal].forEach(modal => {
         if (modal) {
             modal.addEventListener('click', (e) => {
                 if (e.target === modal) closeModal(modal);
@@ -499,7 +564,7 @@ function closeModal(modal) {
 }
 
 function closeAllModals() {
-    [importModal, sandboxModal, exportModal, logsModal, tosModal, privacyModal].forEach(m => {
+    [importModal, sandboxModal, exportModal, logsModal, tosModal, privacyModal, correlationModal, attackPathsModal, queryGuideModal].forEach(m => {
         if (m) m.style.display = 'none';
     });
 }
@@ -621,10 +686,16 @@ function renderFindingsList() {
             (f.cve_id && f.cve_id.toLowerCase().includes(q)) ||
             (f.endpoint && f.endpoint.toLowerCase().includes(q));
 
-        return sevMatch && catMatch && searchMatch;
+        const nlMatch = currentFilters.nlMatchedIds === null || currentFilters.nlMatchedIds.includes(f.id);
+
+        return sevMatch && catMatch && searchMatch && nlMatch;
     });
 
-    queueCountText.textContent = `Showing ${filtered.length} of ${allFindings.length} findings`;
+    if (currentFilters.nlMatchedIds !== null) {
+        queueCountText.textContent = `Showing ${filtered.length} findings (NL filtered: ${currentFilters.nlMatchedIds.length} matched)`;
+    } else {
+        queueCountText.textContent = `Showing ${filtered.length} of ${allFindings.length} findings`;
+    }
 
     if (filtered.length === 0) {
         findingsListEl.innerHTML = `
@@ -1346,6 +1417,97 @@ async function updateFindingAttackPathTab(findingId) {
 
         inspPathsList.appendChild(item);
     });
+}
+
+// ============================================================================
+// Phase 5 / Milestone 3: Natural Language Query Engine (NL-to-Filter) UI Logic
+// ============================================================================
+async function executeNLQuery(queryString) {
+    if (!queryString || !queryString.trim()) {
+        clearNLQueryFilter();
+        return;
+    }
+
+    const query = queryString.trim();
+    setEngineStatus('busy', `Compiling query: "${query}"...`);
+    if (btnNlQuerySubmit) {
+        btnNlQuerySubmit.disabled = true;
+        if (btnNlQueryText) btnNlQueryText.textContent = '...';
+    }
+
+    try {
+        const resp = await fetch('/api/query/natural-language', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ query: query })
+        });
+
+        if (!resp.ok) {
+            const errData = await resp.json().catch(() => ({}));
+            throw new Error(errData.detail || 'Query execution failed');
+        }
+
+        const result = await resp.json();
+
+        // Update active filter state
+        currentFilters.nlMatchedIds = result.matched_finding_ids || [];
+        currentFilters.nlFilterAST = result.compiled_filter;
+
+        // Render AST banner
+        if (nlFilterBanner) {
+            nlFilterBanner.style.display = 'flex';
+            if (nlBannerLatency) nlBannerLatency.textContent = `${result.execution_time_ms.toFixed(2)}ms`;
+            if (nlBannerInterpretation) nlBannerInterpretation.textContent = result.interpretation || 'Filter evaluated.';
+
+            if (nlBannerPills) {
+                nlBannerPills.innerHTML = '';
+                const clauses = (result.compiled_filter && result.compiled_filter.clauses) || [];
+                if (clauses.length === 0) {
+                    nlBannerPills.innerHTML = `<span class="ast-pill"><span class="ast-field">MATCH_ALL</span></span>`;
+                } else {
+                    clauses.forEach(c => {
+                        const pill = document.createElement('span');
+                        pill.className = 'ast-pill';
+                        pill.innerHTML = `
+                            <span class="ast-field">${escapeHtml(c.field)}</span>
+                            <span class="ast-op">${escapeHtml(c.operator)}</span>
+                            <span class="ast-val">${escapeHtml(JSON.stringify(c.value))}</span>
+                        `;
+                        nlBannerPills.appendChild(pill);
+                    });
+                }
+            }
+        }
+
+        renderFindingsList();
+
+        // If the current selection is not in the filtered findings, auto-select the first match
+        if (currentFilters.nlMatchedIds.length > 0) {
+            if (!selectedFindingId || !currentFilters.nlMatchedIds.includes(selectedFindingId)) {
+                selectFinding(currentFilters.nlMatchedIds[0]);
+            }
+        }
+
+        setEngineStatus('idle', `Query matched ${result.total_matched} findings`);
+    } catch (err) {
+        console.error('NL Query Error:', err);
+        setEngineStatus('error', 'Query compilation error');
+        alert(`Natural language query failed: ${err.message}`);
+    } finally {
+        if (btnNlQuerySubmit) {
+            btnNlQuerySubmit.disabled = false;
+            if (btnNlQueryText) btnNlQueryText.textContent = 'Query';
+        }
+    }
+}
+
+function clearNLQueryFilter() {
+    currentFilters.nlMatchedIds = null;
+    currentFilters.nlFilterAST = null;
+    if (nlFilterBanner) nlFilterBanner.style.display = 'none';
+    if (nlQueryInput) nlQueryInput.value = '';
+    renderFindingsList();
+    setEngineStatus('idle', 'Pipeline ready');
 }
 
 

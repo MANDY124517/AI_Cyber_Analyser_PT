@@ -27,6 +27,7 @@ from benchmark.runner import BenchmarkRunner
 from benchmark.reporter import BenchmarkReporter
 from ai_advisory.correlation import CorrelationPipeline
 from ai_advisory.attack_path import AttackPathPipeline
+from ai_advisory.nl_query import NLQueryPipeline
 
 console = Console(force_terminal=True, highlight=False)
 
@@ -411,6 +412,74 @@ def cmd_attack_paths(args):
         console.print(f"\n[bold green]Exported attack paths report to:[/] [cyan]{args.export}[/]")
 
 
+def cmd_query(args):
+    """Execute a natural-language query over finding inventory."""
+    runner = FindingsPipelineRunner(data_path=args.data)
+    findings = runner.load_findings()
+    raw_findings = []
+    for f in findings:
+        intel_dict, prio_dict = runner.enrich_threat_intel(f)
+        raw_findings.append({
+            **f.model_dump(),
+            "threat_intel": intel_dict,
+            "prioritization": prio_dict
+        })
+
+    console.print(f"\n[bold cyan]🔎 Compiling & evaluating query:[/] \"[bold white]{args.query}[/]\"")
+    pipeline = NLQueryPipeline()
+    result = pipeline.run_sync(args.query, raw_findings)
+
+    # Show compilation panel
+    ast = result.compiled_filter
+    clauses_desc = []
+    for c in ast.clauses:
+        clauses_desc.append(f"[bold cyan]{c.field}[/] [yellow]{c.operator}[/] [green]{repr(c.value)}[/]")
+    clauses_str = f" [bold magenta]{ast.logical_operator}[/] ".join(clauses_desc) if clauses_desc else "[dim]No clauses (match all)[/]"
+
+    console.print(Panel(
+        f"[bold white]Interpretation:[/] {result.interpretation}\n"
+        f"[bold white]Compiled AST Logic:[/] {clauses_str}\n"
+        f"[dim]Sort:[/] {ast.sort_by or 'default'} ({ast.sort_order}) | [dim]Limit:[/] {ast.limit or 'none'} | [dim]Latency:[/] {result.execution_time_ms:.2f}ms",
+        title="🧠 Compiled Filter AST",
+        border_style="cyan"
+    ))
+
+    console.print(f"\n[bold green]✅ Matched {result.total_matched} / {len(findings)} Findings[/]\n")
+
+    if result.matched_findings:
+        table = Table(title=f"Matched Findings ({result.total_matched})", show_lines=True)
+        table.add_column("ID", style="bold cyan", width=10)
+        table.add_column("Title", style="white", min_width=30)
+        table.add_column("Severity", justify="center", width=12)
+        table.add_column("Asset", style="green", width=22)
+        table.add_column("Env", style="yellow", width=12)
+        table.add_column("CVSS", justify="center", width=6)
+
+        for rf in result.matched_findings:
+            sev = pipeline.executor.resolve_field_value(rf, "severity") or "UNKNOWN"
+            env = pipeline.executor.resolve_field_value(rf, "environment") or "-"
+            cvss = pipeline.executor.resolve_field_value(rf, "cvss_score") or "-"
+            asset = pipeline.executor.resolve_field_value(rf, "asset") or "-"
+            title = pipeline.executor.resolve_field_value(rf, "title") or "-"
+            fid = pipeline.executor.resolve_field_value(rf, "finding_id") or "-"
+            table.add_row(
+                str(fid),
+                str(title),
+                f"[{get_severity_style(str(sev))}]{sev}[/]",
+                str(asset),
+                str(env),
+                str(cvss)
+            )
+        console.print(table)
+    else:
+        console.print("[dim yellow]No findings matched the specified filter criteria.[/]")
+
+    if args.export:
+        with open(args.export, "w", encoding="utf-8") as f:
+            f.write(result.model_dump_json(indent=2))
+        console.print(f"\n[bold green]Exported query result to:[/] [cyan]{args.export}[/]")
+
+
 def main():
     parser = argparse.ArgumentParser(description="Cybersecurity AI Findings Analysis & Benchmark CLI")
     parser.add_argument("--data", default="data/findings.json", help="Path to findings dataset JSON")
@@ -468,6 +537,12 @@ def main():
     p_paths.add_argument("--export", default=None, help="Export attack paths report JSON to path")
     p_paths.add_argument("--no-narrative", action="store_true", help="Skip AI narrative generation (graph only)")
     p_paths.set_defaults(func=cmd_attack_paths)
+
+    # query
+    p_query = subparsers.add_parser("query", help="Query findings inventory using plain natural language")
+    p_query.add_argument("query", help="Natural language query string (e.g. 'Show critical findings in prod with EPSS > 40%%')")
+    p_query.add_argument("--export", default=None, help="Export query result JSON to path")
+    p_query.set_defaults(func=cmd_query)
 
     args = parser.parse_args()
     args.func(args)

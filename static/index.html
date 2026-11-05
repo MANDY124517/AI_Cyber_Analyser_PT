@@ -63,6 +63,12 @@
                     </span>
                     Attack paths
                 </button>
+                <button class="btn btn-secondary btn-xs" id="btn-open-query-guide" title="Natural Language Query Engine Reference">
+                    <span class="icon">
+                        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"></circle><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"></path><line x1="12" y1="17" x2="12.01" y2="17"></line></svg>
+                    </span>
+                    NL syntax
+                </button>
                 <button class="btn btn-secondary btn-xs" id="btn-export-menu">
                     <span class="icon">
                         <svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
@@ -132,6 +138,41 @@
             <!-- LEFT PANEL: FINDINGS QUEUE & FILTER CONTROLS -->
             <section class="findings-queue-pane" aria-label="Security Findings List">
                 <div class="queue-toolbar">
+                    <!-- Natural Language Query Search & AST Filter Box -->
+                    <div class="nl-query-box">
+                        <div class="nl-query-input-wrapper">
+                            <span class="nl-query-icon icon" title="Natural Language Query Engine">
+                                <svg viewBox="0 0 24 24"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg>
+                            </span>
+                            <input type="text" id="nl-query-input" class="nl-query-input" placeholder="Ask in natural language (e.g. 'Critical findings in prod with EPSS > 40%')..." autocomplete="off">
+                            <button class="btn btn-primary btn-xs" id="btn-nl-query-submit" title="Compile & Execute Query">
+                                <span class="icon"><svg viewBox="0 0 24 24"><polyline points="9 18 15 12 9 6"></polyline></svg></span>
+                                <span id="btn-nl-query-text">Query</span>
+                            </button>
+                        </div>
+                        <div class="nl-preset-chips" role="group" aria-label="Quick query presets">
+                            <button class="preset-chip" data-query="Show critical findings in prod">Critical in Prod</button>
+                            <button class="preset-chip" data-query="Find vulnerabilities listed on CISA KEV">CISA KEV</button>
+                            <button class="preset-chip" data-query="Show findings with EPSS > 30%">EPSS &gt; 30%</button>
+                            <button class="preset-chip" data-query="Show Log4j or remote code execution">Log4j / RCE</button>
+                            <button class="preset-chip" data-query="Show top 5 findings by risk">Top 5 by Risk</button>
+                        </div>
+                    </div>
+
+                    <!-- Active NL Query Filter Banner (Dynamic AST visualization) -->
+                    <div class="nl-filter-banner" id="nl-filter-banner" style="display: none;">
+                        <div class="nl-banner-header">
+                            <div class="nl-banner-title-row">
+                                <span class="nl-banner-icon icon"><svg viewBox="0 0 24 24"><polyline points="4 17 10 11 4 5"></polyline><line x1="12" y1="19" x2="20" y2="19"></line></svg></span>
+                                <span class="nl-banner-label">Active Filter AST</span>
+                                <span class="nl-banner-latency" id="nl-banner-latency">0.00ms</span>
+                            </div>
+                            <button class="nl-banner-clear-btn" id="btn-clear-nl-filter" title="Clear natural language filter">&times; Clear</button>
+                        </div>
+                        <div class="nl-banner-interpretation" id="nl-banner-interpretation">Filter criteria...</div>
+                        <div class="nl-banner-pills" id="nl-banner-pills"></div>
+                    </div>
+
                     <div class="search-input-wrapper">
                         <span class="search-input-icon icon">
                             <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
@@ -861,6 +902,65 @@
                     <!-- Attack Paths List Container -->
                     <div id="attack-paths-container" style="max-height: 520px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px;">
                         <p style="color: var(--text-muted); font-size: 12px;">Evaluating multi-hop attack paths and lateral movement...</p>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- MODAL: NATURAL LANGUAGE QUERY SYNTAX & FIELD REFERENCE -->
+        <div class="modal-backdrop" id="query-guide-modal" style="display: none;" role="dialog" aria-modal="true" aria-labelledby="query-guide-title">
+            <div class="modal-dialog modal-lg" style="max-width: 820px;">
+                <div class="modal-header-bar">
+                    <span class="modal-header-title" id="query-guide-title">
+                        <span class="icon"><svg viewBox="0 0 24 24"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg></span>
+                        Natural language query engine reference & fields
+                    </span>
+                    <button class="modal-close-btn" id="btn-close-query-guide" aria-label="Close modal">
+                        <span class="icon"><svg viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></span>
+                    </button>
+                </div>
+                <div class="modal-body-content" style="max-height: 520px; overflow-y: auto; display: flex; flex-direction: column; gap: 14px;">
+                    <p style="color: var(--text-secondary); font-size: 12px;">
+                        The query engine converts natural-language analyst prompts into a strongly typed, schema-validated Filter AST evaluated deterministically against findings. The model never fabricates or hallucinates inventory.
+                    </p>
+
+                    <div>
+                        <div style="font-weight: 600; font-size: 12px; margin-bottom: 6px; color: var(--text-primary);">Sample queries (click to run)</div>
+                        <div style="display: flex; flex-direction: column; gap: 6px;" id="guide-sample-queries">
+                            <button class="sample-query-btn" data-query="Show critical findings in prod with EPSS > 40%">"Show critical findings in prod with EPSS &gt; 40%"</button>
+                            <button class="sample-query-btn" data-query="Find vulnerabilities listed on CISA KEV">"Find vulnerabilities listed on CISA KEV"</button>
+                            <button class="sample-query-btn" data-query="Show critical or high vulnerabilities on payments asset">"Show critical or high vulnerabilities on payments asset"</button>
+                            <button class="sample-query-btn" data-query="Find SQL injection or Log4j vulnerabilities">"Find SQL injection or Log4j vulnerabilities"</button>
+                            <button class="sample-query-btn" data-query="Show top 5 findings by risk">"Show top 5 findings by risk"</button>
+                            <button class="sample-query-btn" data-query="Findings where SSVC decision is ACT">"Findings where SSVC decision is ACT"</button>
+                        </div>
+                    </div>
+
+                    <div>
+                        <div style="font-weight: 600; font-size: 12px; margin-bottom: 6px; color: var(--text-primary);">Supported Filter Fields</div>
+                        <table class="syntax-fields-table">
+                            <thead>
+                                <tr>
+                                    <th>Field</th>
+                                    <th>Type</th>
+                                    <th>Supported Operators</th>
+                                    <th>Description</th>
+                                </tr>
+                            </thead>
+                            <tbody id="query-fields-tbody">
+                                <tr><td><code>severity</code></td><td>string</td><td>EQ, NEQ, IN, NOT_IN</td><td>CRITICAL, HIGH, MEDIUM, LOW</td></tr>
+                                <tr><td><code>cvss_score</code></td><td>float</td><td>EQ, GT, GTE, LT, LTE, BETWEEN</td><td>Base CVSS v3.1 score (0.0 - 10.0)</td></tr>
+                                <tr><td><code>epss_score</code></td><td>float</td><td>EQ, GT, GTE, LT, LTE, BETWEEN</td><td>EPSS exploit probability (0.0 - 1.0)</td></tr>
+                                <tr><td><code>cisa_kev_listed</code></td><td>boolean</td><td>EQ, NEQ</td><td>Cataloged in CISA Known Exploited Vulns</td></tr>
+                                <tr><td><code>asset</code></td><td>string</td><td>EQ, NEQ, CONTAINS, IN</td><td>Target hostname, server, or cloud resource</td></tr>
+                                <tr><td><code>environment</code></td><td>string</td><td>EQ, NEQ, IN</td><td>production, staging, development, internal</td></tr>
+                                <tr><td><code>category</code></td><td>string</td><td>EQ, NEQ, CONTAINS, IN</td><td>Vulnerability taxonomy class</td></tr>
+                                <tr><td><code>status</code></td><td>string</td><td>EQ, NEQ, IN</td><td>OPEN, IN_PROGRESS, RESOLVED</td></tr>
+                                <tr><td><code>priority_tier</code></td><td>string</td><td>EQ, NEQ, IN</td><td>Triage tier: P1, P2, P3, P4</td></tr>
+                                <tr><td><code>ssvc_decision</code></td><td>string</td><td>EQ, NEQ, IN</td><td>CISA SSVC decision (ACT, ATTEND, TRACK)</td></tr>
+                                <tr><td><code>composite_risk_score</code></td><td>float</td><td>EQ, GT, GTE, LT, LTE</td><td>Risk score synthesized across factors (0-100)</td></tr>
+                            </tbody>
+                        </table>
                     </div>
                 </div>
             </div>

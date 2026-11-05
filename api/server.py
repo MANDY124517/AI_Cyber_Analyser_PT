@@ -44,7 +44,11 @@ from benchmark.runner import BenchmarkRunner
 from benchmark.metrics import ModelBenchmarkResult
 from ai_advisory.correlation import CorrelationPipeline
 from ai_advisory.attack_path import AttackPathPipeline
-from ai_advisory.models import CorrelationReport, CorrelationCluster, AttackPathReport, AttackPath
+from ai_advisory.nl_query import NLQueryPipeline
+from ai_advisory.models import (
+    CorrelationReport, CorrelationCluster, AttackPathReport, AttackPath,
+    StructuredFilterQuery, NLQueryResult
+)
 
 app = FastAPI(
     title="CyberTriage AI Security Finding Analysis & Grounding API",
@@ -84,6 +88,7 @@ runner = FindingsPipelineRunner()
 grounding_evaluator = GroundingEvaluator()
 benchmark_runner = BenchmarkRunner()
 correlation_pipeline = CorrelationPipeline()
+nl_query_pipeline = NLQueryPipeline()
 
 # In-memory store of enriched findings for interactive updates
 state: Dict[str, EnrichedFinding] = {}
@@ -529,6 +534,71 @@ async def get_attack_path_by_id(path_id: str):
             raise HTTPException(status_code=404, detail=f"Attack path '{path_id}' not found")
 
     return attack_paths_store[pid]
+
+
+class NLQueryRequest(BaseModel):
+    query: str
+
+
+# ============================================================================
+# NATURAL LANGUAGE QUERY (NL-TO-FILTER) ENDPOINTS
+# ============================================================================
+@app.post("/api/query/natural-language", response_model=NLQueryResult)
+async def query_natural_language(req: NLQueryRequest):
+    """Compile a natural-language query into a strongly typed Filter AST and evaluate deterministically."""
+    _init_default_findings()
+    raw_findings = [item.model_dump() for item in state.values()]
+    try:
+        result = await nl_query_pipeline.run(req.query, raw_findings)
+        return result
+    except Exception as e:
+        logger.error(f"Natural language query execution failed: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=f"Query failed: {str(e)}")
+
+
+@app.post("/api/query/structured", response_model=NLQueryResult)
+async def query_structured(query_filter: StructuredFilterQuery):
+    """Execute a pre-compiled StructuredFilterQuery AST directly against the verified finding inventory."""
+    _init_default_findings()
+    raw_findings = [item.model_dump() for item in state.values()]
+    try:
+        result = nl_query_pipeline.execute_structured(query_filter, raw_findings)
+        return result
+    except Exception as e:
+        logger.error(f"Structured query execution failed: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=f"Structured filter execution failed: {str(e)}")
+
+
+@app.get("/api/query/fields")
+async def get_query_fields():
+    """Return catalog of filterable fields, supported operators, types, and sample queries."""
+    return {
+        "fields": [
+            {"field": "severity", "type": "string", "operators": ["EQ", "NEQ", "IN", "NOT_IN"], "description": "Finding severity level (CRITICAL, HIGH, MEDIUM, LOW)"},
+            {"field": "cvss_score", "type": "float", "operators": ["EQ", "NEQ", "GT", "GTE", "LT", "LTE", "BETWEEN"], "description": "CVSS v3.1 base score (0.0 - 10.0)"},
+            {"field": "epss_score", "type": "float", "operators": ["EQ", "NEQ", "GT", "GTE", "LT", "LTE", "BETWEEN"], "description": "EPSS exploit probability (0.0 - 1.0)"},
+            {"field": "epss_percentile", "type": "float", "operators": ["EQ", "NEQ", "GT", "GTE", "LT", "LTE", "BETWEEN"], "description": "EPSS percentile ranking (0.0 - 1.0)"},
+            {"field": "cisa_kev_listed", "type": "boolean", "operators": ["EQ", "NEQ"], "description": "Whether vulnerability is listed on CISA KEV catalog"},
+            {"field": "asset", "type": "string", "operators": ["EQ", "NEQ", "CONTAINS", "IN"], "description": "Target hostname, service, or asset"},
+            {"field": "environment", "type": "string", "operators": ["EQ", "NEQ", "IN"], "description": "Deployment environment (production, staging, development, internal)"},
+            {"field": "category", "type": "string", "operators": ["EQ", "NEQ", "CONTAINS", "IN"], "description": "Vulnerability category (e.g. Injection, IAM, Supply Chain)"},
+            {"field": "status", "type": "string", "operators": ["EQ", "NEQ", "IN"], "description": "Remediation lifecycle status (OPEN, IN_PROGRESS, RESOLVED, SUPPRESSED)"},
+            {"field": "priority_tier", "type": "string", "operators": ["EQ", "NEQ", "IN"], "description": "Triage tier (P1, P2, P3, P4)"},
+            {"field": "ssvc_decision", "type": "string", "operators": ["EQ", "NEQ", "IN"], "description": "CISA SSVC decision (ACT, ATTEND, TRACK*)"},
+            {"field": "composite_risk_score", "type": "float", "operators": ["EQ", "NEQ", "GT", "GTE", "LT", "LTE", "BETWEEN"], "description": "Synthesized risk score (0 - 100)"},
+            {"field": "component", "type": "string", "operators": ["EQ", "NEQ", "CONTAINS"], "description": "Affected software component, library, or package"},
+            {"field": "title", "type": "string", "operators": ["CONTAINS", "EQ"], "description": "Finding title text search"},
+            {"field": "finding_id", "type": "string", "operators": ["EQ", "NEQ", "IN"], "description": "Unique finding ID (e.g. SEC-001)"}
+        ],
+        "operators": ["EQ", "NEQ", "GT", "GTE", "LT", "LTE", "CONTAINS", "IN", "NOT_IN", "BETWEEN"],
+        "sample_queries": [
+            "Show critical findings in prod",
+            "Findings with EPSS > 40%",
+            "Find vulnerabilities listed on CISA KEV",
+            "Show all SQL injection or Log4j vulnerabilities",
+            "List top 5 findings by composite risk score"
+        ]
+    }
 
 
 # Grounding & Schema Endpoints

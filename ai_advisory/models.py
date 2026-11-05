@@ -238,3 +238,68 @@ class AttackPathReport(BaseModel):
     critical_paths_count: int = Field(..., description="Number of paths terminating in crown-jewel compromise")
     key_choke_points: List[str] = Field(default_factory=list, description="Unique finding IDs that act as critical choke points")
     paths: List[AttackPath] = Field(default_factory=list, description="Discovered attack paths sorted by composite risk")
+
+
+# ============================================================================
+# MILESTONE 3: NATURAL LANGUAGE QUERY ENGINE (NL-TO-FILTER) MODELS
+# ============================================================================
+
+FilterOperator = Literal[
+    "EQ",
+    "NEQ",
+    "GT",
+    "GTE",
+    "LT",
+    "LTE",
+    "CONTAINS",
+    "IN",
+    "NOT_IN",
+    "BETWEEN"
+]
+
+FilterField = Literal[
+    "severity",
+    "cvss_score",
+    "epss_score",
+    "epss_percentile",
+    "cisa_kev_listed",
+    "asset",
+    "environment",
+    "category",
+    "status",
+    "priority_tier",
+    "ssvc_decision",
+    "composite_risk_score",
+    "component",
+    "title",
+    "finding_id"
+]
+
+
+class FilterClause(BaseModel):
+    """A single deterministic filter condition."""
+    field: FilterField = Field(..., description="Target property on the finding record")
+    operator: FilterOperator = Field(..., description="Comparison or inclusion operator")
+    value: Any = Field(..., description="Operand value (number, string, boolean, or list)")
+
+
+class StructuredFilterQuery(BaseModel):
+    """Schema-constrained Filter Abstract Syntax Tree (AST) compiled from natural language."""
+    raw_query: str = Field(..., description="Original plain English user query")
+    logical_operator: Literal["AND", "OR"] = Field("AND", description="Combination logic across clauses")
+    clauses: List[FilterClause] = Field(default_factory=list, description="List of filter clauses")
+    explanation: str = Field(..., description="Plain English description of the compiled query filter")
+    sort_by: Optional[str] = Field(None, description="Optional field to sort results by (e.g. composite_risk_score, cvss_score)")
+    sort_order: Literal["ASC", "DESC"] = Field("DESC", description="Sort direction")
+    limit: Optional[int] = Field(None, description="Maximum number of records to return")
+
+
+class NLQueryResult(BaseModel):
+    """Execution result of a natural language query against the finding inventory."""
+    query: str = Field(..., description="Original natural language query")
+    compiled_filter: StructuredFilterQuery = Field(..., description="Compiled structured filter AST")
+    interpretation: str = Field(..., description="Human-readable explanation of query logic applied")
+    total_matched: int = Field(..., description="Total number of findings matching the filter")
+    matched_finding_ids: List[str] = Field(default_factory=list, description="IDs of matching findings")
+    matched_findings: List[Dict[str, Any]] = Field(default_factory=list, description="Serialized matching finding records")
+    execution_time_ms: float = Field(0.0, description="Query execution latency in milliseconds")

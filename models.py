@@ -291,5 +291,10 @@ from ai_advisory.models import (
     AttackPathNarrative,
     AttackPath,
     AttackPathReport,
+    FilterOperator,
+    FilterField,
+    FilterClause,
+    StructuredFilterQuery,
+    NLQueryResult,
 )
 

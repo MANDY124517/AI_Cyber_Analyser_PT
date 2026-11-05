@@ -265,6 +265,11 @@ python Security/cli.py attack-paths
 # Run attack paths analysis and export to structured JSON
 python Security/cli.py attack-paths --export attack_paths_report.json
 
+# Execute Milestone 3 natural language query over findings inventory
+python Security/cli.py query "Show critical findings in prod with EPSS > 40%"
+python Security/cli.py query "Find vulnerabilities listed on CISA KEV"
+python Security/cli.py query "Show top 5 findings by risk" --export query_results.json
+
 # Run batch analysis and export reports in multiple formats
 python Security/cli.py batch --format json --output report.json
 python Security/cli.py batch --format markdown --output report.md
@@ -306,6 +311,13 @@ The platform exposes an OpenAPI-compliant REST API (`http://127.0.0.1:8000/docs`
 | `GET` | `/api/attack-paths` | Retrieve the latest attack-path analysis report and critical paths. |
 | `GET` | `/api/attack-paths/{path_id}` | Retrieve full details, hop sequence, choke point rationale, and AI breach narrative for a specific path. |
 
+### Milestone 3: Natural Language Query Engine (NL-to-Filter)
+| Method | Endpoint | Description |
+|---|---|---|
+| `POST` | `/api/query/natural-language` | Compile natural language queries into schema-constrained Filter ASTs and execute deterministically. |
+| `POST` | `/api/query/structured` | Directly execute pre-compiled `StructuredFilterQuery` AST against active finding inventory. |
+| `GET` | `/api/query/fields` | Retrieve filterable fields catalog, allowed operators, data types, and query examples. |
+
 ### Reports & Export
 | Method | Endpoint | Description |
 |---|---|---|
@@ -318,7 +330,7 @@ The platform exposes an OpenAPI-compliant REST API (`http://127.0.0.1:8000/docs`
 
 ## 8. Verification & Automated Test Suite
 
-The platform maintains an automated test suite with **100% pass rate (47 / 47 tests)**:
+The platform maintains an automated test suite with **100% pass rate (60 / 60 tests)**:
 
 ```bash
 # Run the complete test suite across Security and ai_advisory
@@ -334,9 +346,11 @@ python -m pytest Security/tests ai_advisory/tests -v
 5. **`test_schema_validation.py`** (5 tests): Validates Pydantic v2 schemas and normalizers against malformed scanner inputs.
 6. **`test_correlation_api.py`** (2 tests): Tests FastAPI correlation clustering and advisory narrative endpoints.
 7. **`test_attack_path_api.py`** (3 tests): Tests FastAPI attack-path discovery, choke-point calculation, narrative generation, and 404 handling.
-8. **`test_advisory.py`** (4 tests): Tests live/offline EPSS lookup, CISA KEV lookup, CVSS trap handling, and threat intel aggregation.
-9. **`test_correlation.py`** (5 tests): Tests finding similarity calculations, component matching, connected-component clustering, and deterministic reproducibility.
-10. **`test_attack_path.py`** (6 tests): Tests MITRE ATT&CK mapping, zone classification, multi-hop kill-chain discovery, deterministic choke-point selection, and sync/async pipeline execution.
+8. **`test_nl_query_api.py`** (4 tests): Tests FastAPI natural language compilation, structured AST execution, and query fields catalog.
+9. **`test_advisory.py`** (4 tests): Tests live/offline EPSS lookup, CISA KEV lookup, CVSS trap handling, and threat intel aggregation.
+10. **`test_correlation.py`** (5 tests): Tests finding similarity calculations, component matching, connected-component clustering, and deterministic reproducibility.
+11. **`test_attack_path.py`** (6 tests): Tests MITRE ATT&CK mapping, zone classification, multi-hop kill-chain discovery, deterministic choke-point selection, and sync/async pipeline execution.
+12. **`test_nl_query.py`** (9 tests): Tests heuristic regex compilation, threat intel filtering, operator evaluation (`EQ`, `NEQ`, `GT`, `CONTAINS`, `IN`, `BETWEEN`), logical combination, and sorting.
 
 ---
 
@@ -348,10 +362,11 @@ c:\AI_Advisory\
 ├── docs/
 │   ├── PROJECT_PHASE_PLAN.md          # Multi-milestone roadmap & implementation tracker
 │   ├── MILESTONE_1_IMPLEMENTATION_PLAN.md # Milestone 1 architectural specification
-│   └── MILESTONE_2_IMPLEMENTATION_PLAN.md # Milestone 2 architectural specification
+│   ├── MILESTONE_2_IMPLEMENTATION_PLAN.md # Milestone 2 architectural specification
+│   └── MILESTONE_3_IMPLEMENTATION_PLAN.md # Milestone 3 architectural specification
 │
 ├── ai_advisory/                       # Core AI Advisory & Intelligence Package
-│   ├── models.py                      # Threat intel, SSVC, narrative, cluster, and attack-path models
+│   ├── models.py                      # Threat intel, SSVC, narrative, cluster, attack-path, and NL filter models
 │   ├── cli.py                         # Standalone advisory CLI
 │   ├── threat_intel/
 │   │   ├── epss_client.py             # FIRST.org EPSS client with local caching
@@ -371,14 +386,19 @@ c:\AI_Advisory\
 │   │   ├── prompts.py                 # Isolated prompt templates for breach narratives
 │   │   ├── narrative.py               # Grounded AI breach narrator & SIEM rule generator
 │   │   └── pipeline.py                # Attack-path analysis orchestrator
+│   ├── nl_query/                      # Milestone 3: Natural Language Query Engine (NL-to-Filter)
+│   │   ├── compiler.py                # AI query compiler with 100% deterministic heuristic fallback
+│   │   ├── executor.py                # Mathematical in-memory query executor (zero hallucinations)
+│   │   ├── prompts.py                 # Schema-constrained system and few-shot compilation prompts
+│   │   └── pipeline.py                # End-to-end NL query pipeline orchestrator
 │   ├── narrative/
 │   │   └── generator.py               # Finding prioritization narrative generator
 │   ├── data/                          # Bundled offline threat catalogs & sample findings
-│   └── tests/                         # Pytest suite for advisory, correlation & attack paths
+│   └── tests/                         # Pytest suite for advisory, correlation, attack paths & NL query
 │
 └── Security/                          # Enterprise Platform Core & Web Console
-    ├── models.py                      # FindingAnalysis, SecurityFinding, BatchReport, AttackPath
-    ├── cli.py                         # Unified platform CLI tool (analyze, correlate, attack-paths)
+    ├── models.py                      # FindingAnalysis, SecurityFinding, BatchReport, AttackPath, StructuredFilterQuery
+    ├── cli.py                         # Unified platform CLI tool (analyze, correlate, attack-paths, query)
     ├── api/
     │   └── server.py                  # FastAPI application & REST routing
     ├── pipeline/
@@ -392,12 +412,12 @@ c:\AI_Advisory\
     │   └── rules.py                   # Formal cybersecurity grounding rule definitions
     ├── schema/                        # Context payloads, normalizers, and JSON schemas
     ├── static/
-    │   ├── index.html                 # Unslopped Graphite operations console UI with Attack Path modal
-    │   ├── styles.css                 # 4px grid, neutral ramp, hop timeline instrument styling
-    │   └── app.js                     # Client controller, finding inspector & attack path renderer
+    │   ├── index.html                 # Unslopped Graphite operations console UI with NL search & AST banner
+    │   ├── styles.css                 # 4px grid, neutral ramp, AST pills instrument styling
+    │   └── app.js                     # Client controller, finding inspector, query runner & filter renderer
     ├── data/
     │   └── findings.json              # 15 benchmark enterprise security findings
-    └── tests/                         # 32 unit, grounding, hallucination, correlation, and attack path API tests
+    └── tests/                         # 36 unit, grounding, hallucination, correlation, attack path & NL query API tests
 ```
 
 ---
@@ -407,4 +427,5 @@ c:\AI_Advisory\
 As outlined in [`docs/PROJECT_PHASE_PLAN.md`](file:///c:/AI_Advisory/docs/PROJECT_PHASE_PLAN.md):
 * **Milestone 1 (Complete)**: Classical Finding Correlation & Deduplication Engine (Pairwise composite scoring, graph clustering, advisory narratives, UI modal, CLI).
 * **Milestone 2 (Complete)**: Attack-Path Chaining & Lateral Movement Analysis (MITRE ATT&CK technique mapping, defense zone hierarchy, multi-hop kill chain formulation, deterministic choke-point mitigation identification, web console timeline modal, CLI).
-* **Milestone 3 (Next)**: Enterprise Context Enrichment & Bi-Directional Ticketing (CMDB asset mapping, automated GitHub PR patch generation, Jira/ServiceNow bi-directional sync).
+* **Milestone 3 (Complete)**: Natural Language Query Engine over Findings (NL-to-Filter AST compilation, deterministic in-memory executor with zero hallucinations, web console prompt bar with active AST pills, REST API endpoints, CLI subcommand).
+* **Milestone 4 (Next)**: Enterprise Context Enrichment & Bi-Directional Ticketing (CMDB asset mapping, automated GitHub PR patch generation, Jira/ServiceNow bi-directional sync).
