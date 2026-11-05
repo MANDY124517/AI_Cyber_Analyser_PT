@@ -272,7 +272,8 @@ FilterField = Literal[
     "composite_risk_score",
     "component",
     "title",
-    "finding_id"
+    "finding_id",
+    "cve_id"
 ]
 
 

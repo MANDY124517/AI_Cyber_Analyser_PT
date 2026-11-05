@@ -32,6 +32,8 @@ class DeterministicQueryExecutor:
 
         if f in ["finding_id", "id"]:
             return finding_core.get("id") or finding_core.get("finding_id", "")
+        elif f in ["cve_id", "cve"]:
+            return finding_core.get("cve_id", "")
         elif f == "title":
             return finding_core.get("title", "")
         elif f == "severity":
