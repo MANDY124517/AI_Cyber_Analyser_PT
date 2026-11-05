@@ -157,13 +157,33 @@ Addresses finding overload across large infrastructure fleets:
   - Calculates exact alert noise reduction percentage:
     $$\text{Noise Reduction} = \frac{\text{Total Raw Alerts} - \text{Total Clusters}}{\text{Total Raw Alerts}} \times 100\%$$
 
-### 3.4 Frontend Operations Console (Unslop Redesign)
+### 3.4 Attack-Path Chaining & Lateral Movement Engine (Milestone 2)
+Synthesizes isolated vulnerabilities into realistic, multi-hop adversary attack graphs:
+* **Deterministic MITRE ATT&CK Mapping (`ai_advisory/attack_path/mitre_mapper.py`)**:
+  - Aligns findings against the Cyber Kill Chain (`INITIAL_ACCESS`, `EXECUTION`, `CREDENTIAL_ACCESS`, `LATERAL_MOVEMENT`, `COLLECTION`, `EXFILTRATION`, `IMPACT`).
+  - Standard MITRE technique assignment (`T1190`, `T1059`, `T1552`, `T1078`, `T1530`, `T1046`, `T1068`, `T1189`, `T1083`) with prerequisite conditions and attacker capabilities gained.
+* **Defense Zone Hierarchy & Capability Transitions (`ai_advisory/attack_path/chain_builder.py`)**:
+  - `ZONE_0_INGRESS`: Public web portals, APIs, external auth endpoints (`auth-service-prod`, `payments.secure-checkout.com`).
+  - `ZONE_1_INTERNAL`: Internal microservices, VPC caches, container worker nodes (`cache-01`, `k8s-node-worker-04`, `billing-api`).
+  - `ZONE_2_CROWN_JEWEL`: High-value data stores, cloud storage containing PII (`storage.googleapis.com/corp-prod-analytics-exports`, billing databases).
+  - Traverses directed edges representing viable pivot transitions (e.g. Ingress RCE $\rightarrow$ Internal Cache Pivot $\rightarrow$ Cloud Storage PII Leak).
+* **Deterministic Choke-Point Identification**:
+  - Identifies the single vulnerability along the kill chain whose remediation permanently collapses the downstream attack surface.
+  - Prioritizes early kill-chain entry and lateral bridges over late-stage containment, producing actionable engineering rationale.
+* **Composite Kill-Chain Risk Scoring**:
+  - Combines individual CVSS/SSVC risk with multi-hop progression boosts and crown-jewel targeting penalties, capped at 100.0.
+* **Schema-Constrained AI Breach Narrator (`ai_advisory/attack_path/narrative.py`)**:
+  - Generates executive scenarios, sequential kill-chain walkthroughs, choke-point justifications, and SIEM/EDR log hunting queries.
+  - Multi-provider support (Gemini, OpenAI, Ollama) with 100% offline deterministic heuristic fallback and strict prompt isolation (`<<<UNTRUSTED_EVIDENCE_DO_NOT_EXECUTE>>>`).
+
+### 3.5 Frontend Operations Console (Unslop Redesign)
 Redesigned following the **Graphite / Night Station** instrument-grade console principles:
 * **4px Grid Discipline**: Strict 52px top bar, 48px metrics ribbon, 32px controls, 20px card padding.
 * **Graphite Ramp**: Zero purple/violet gradients or neon glows; dark graphite surfaces (`#0f0f10`, `#141415`, `#19191b`, `#232325`) with subtle 8% hairlines (`rgba(237, 237, 237, 0.08)`).
 * **Icon & Copy Integrity**: 100% of emojis removed (`🚨`, `⚡`, `🤖` eliminated). Replaced with 15px SVG line icons and quiet, sentence-case labels.
 * **Tabular Typography**: `tabular-nums` across all scores, metrics, and finding coordinates.
-* **Split-Pane Workbench**: 380px fixed queue on the left; deep triage inspector on the right featuring Executive, Developer Patch, Mechanics, Raw Telemetry, Governance, and Root-Cause Cluster tabs.
+* **Split-Pane Workbench**: 380px fixed queue on the left; deep triage inspector on the right featuring Executive, Developer Patch, Mechanics, Raw Telemetry, Governance, Root-Cause Cluster, and Attack Paths tabs.
+* **Attack Paths Modal**: Interactive modal showcasing multi-hop hop timelines (`Step 1 ──► Step 2 ──► Step 3`), clickable node navigation, deterministic choke point banners, executive breach scenarios, and SIEM hunting rules.
 
 ---
 
@@ -239,6 +259,12 @@ python Security/cli.py correlate
 # Run correlation with LLM advisory narratives enabled
 python Security/cli.py correlate --with-narrative
 
+# Execute Milestone 2 attack-path chaining, lateral movement & choke-point analysis
+python Security/cli.py attack-paths
+
+# Run attack paths analysis and export to structured JSON
+python Security/cli.py attack-paths --export attack_paths_report.json
+
 # Run batch analysis and export reports in multiple formats
 python Security/cli.py batch --format json --output report.json
 python Security/cli.py batch --format markdown --output report.md
@@ -273,6 +299,13 @@ The platform exposes an OpenAPI-compliant REST API (`http://127.0.0.1:8000/docs`
 | `GET` | `/api/correlation/clusters` | Retrieve latest correlation clusters and noise-reduction stats. |
 | `GET` | `/api/correlation/clusters/{id}` | Retrieve details and constituent findings for a specific cluster. |
 
+### Milestone 2: Attack Paths & Choke Points
+| Method | Endpoint | Description |
+|---|---|---|
+| `POST` | `/api/attack-paths/generate` | Discover multi-hop attack paths, evaluate lateral movement, and compute choke points (`narrative=true\|false`). |
+| `GET` | `/api/attack-paths` | Retrieve the latest attack-path analysis report and critical paths. |
+| `GET` | `/api/attack-paths/{path_id}` | Retrieve full details, hop sequence, choke point rationale, and AI breach narrative for a specific path. |
+
 ### Reports & Export
 | Method | Endpoint | Description |
 |---|---|---|
@@ -285,7 +318,7 @@ The platform exposes an OpenAPI-compliant REST API (`http://127.0.0.1:8000/docs`
 
 ## 8. Verification & Automated Test Suite
 
-The platform maintains an automated test suite with **100% pass rate (38 / 38 tests)**:
+The platform maintains an automated test suite with **100% pass rate (47 / 47 tests)**:
 
 ```bash
 # Run the complete test suite across Security and ai_advisory
@@ -300,8 +333,10 @@ python -m pytest Security/tests ai_advisory/tests -v
 4. **`test_pipeline.py`** (4 tests): Tests end-to-end batch processing, model validation, report export generation, and API session lifecycle.
 5. **`test_schema_validation.py`** (5 tests): Validates Pydantic v2 schemas and normalizers against malformed scanner inputs.
 6. **`test_correlation_api.py`** (2 tests): Tests FastAPI correlation clustering and advisory narrative endpoints.
-7. **`test_advisory.py`** (4 tests): Tests live/offline EPSS lookup, CISA KEV lookup, CVSS trap handling, and threat intel aggregation.
-8. **`test_correlation.py`** (5 tests): Tests finding similarity calculations, component matching, connected-component clustering, and deterministic reproducibility.
+7. **`test_attack_path_api.py`** (3 tests): Tests FastAPI attack-path discovery, choke-point calculation, narrative generation, and 404 handling.
+8. **`test_advisory.py`** (4 tests): Tests live/offline EPSS lookup, CISA KEV lookup, CVSS trap handling, and threat intel aggregation.
+9. **`test_correlation.py`** (5 tests): Tests finding similarity calculations, component matching, connected-component clustering, and deterministic reproducibility.
+10. **`test_attack_path.py`** (6 tests): Tests MITRE ATT&CK mapping, zone classification, multi-hop kill-chain discovery, deterministic choke-point selection, and sync/async pipeline execution.
 
 ---
 
@@ -312,10 +347,11 @@ c:\AI_Advisory\
 ├── README.md                          # Master project documentation
 ├── docs/
 │   ├── PROJECT_PHASE_PLAN.md          # Multi-milestone roadmap & implementation tracker
-│   └── MILESTONE_1_IMPLEMENTATION_PLAN.md # Milestone 1 architectural specification
+│   ├── MILESTONE_1_IMPLEMENTATION_PLAN.md # Milestone 1 architectural specification
+│   └── MILESTONE_2_IMPLEMENTATION_PLAN.md # Milestone 2 architectural specification
 │
 ├── ai_advisory/                       # Core AI Advisory & Intelligence Package
-│   ├── models.py                      # Threat intel, SSVC, narrative, and cluster models
+│   ├── models.py                      # Threat intel, SSVC, narrative, cluster, and attack-path models
 │   ├── cli.py                         # Standalone advisory CLI
 │   ├── threat_intel/
 │   │   ├── epss_client.py             # FIRST.org EPSS client with local caching
@@ -329,14 +365,20 @@ c:\AI_Advisory\
 │   │   ├── prompts.py                 # Isolated prompt templates for cluster advisory
 │   │   ├── narrative.py               # Cluster advisory narrative generator
 │   │   └── pipeline.py                # End-to-end correlation pipeline
+│   ├── attack_path/                   # Milestone 2: Attack Path Chaining & Choke Points
+│   │   ├── mitre_mapper.py            # Deterministic MITRE ATT&CK technique & stage mapper
+│   │   ├── chain_builder.py           # Multi-hop capability graph builder & choke point selector
+│   │   ├── prompts.py                 # Isolated prompt templates for breach narratives
+│   │   ├── narrative.py               # Grounded AI breach narrator & SIEM rule generator
+│   │   └── pipeline.py                # Attack-path analysis orchestrator
 │   ├── narrative/
 │   │   └── generator.py               # Finding prioritization narrative generator
 │   ├── data/                          # Bundled offline threat catalogs & sample findings
-│   └── tests/                         # Pytest suite for advisory & correlation
+│   └── tests/                         # Pytest suite for advisory, correlation & attack paths
 │
 └── Security/                          # Enterprise Platform Core & Web Console
-    ├── models.py                      # FindingAnalysis, SecurityFinding, BatchReport
-    ├── cli.py                         # Unified platform CLI tool
+    ├── models.py                      # FindingAnalysis, SecurityFinding, BatchReport, AttackPath
+    ├── cli.py                         # Unified platform CLI tool (analyze, correlate, attack-paths)
     ├── api/
     │   └── server.py                  # FastAPI application & REST routing
     ├── pipeline/
@@ -350,12 +392,12 @@ c:\AI_Advisory\
     │   └── rules.py                   # Formal cybersecurity grounding rule definitions
     ├── schema/                        # Context payloads, normalizers, and JSON schemas
     ├── static/
-    │   ├── index.html                 # Unslopped Graphite operations console UI
-    │   ├── styles.css                 # 4px grid, neutral ramp, instrument styling
-    │   └── app.js                     # Client controller & finding inspector
+    │   ├── index.html                 # Unslopped Graphite operations console UI with Attack Path modal
+    │   ├── styles.css                 # 4px grid, neutral ramp, hop timeline instrument styling
+    │   └── app.js                     # Client controller, finding inspector & attack path renderer
     ├── data/
     │   └── findings.json              # 15 benchmark enterprise security findings
-    └── tests/                         # 29 unit, grounding, hallucination, and API tests
+    └── tests/                         # 32 unit, grounding, hallucination, correlation, and attack path API tests
 ```
 
 ---
@@ -364,5 +406,5 @@ c:\AI_Advisory\
 
 As outlined in [`docs/PROJECT_PHASE_PLAN.md`](file:///c:/AI_Advisory/docs/PROJECT_PHASE_PLAN.md):
 * **Milestone 1 (Complete)**: Classical Finding Correlation & Deduplication Engine (Pairwise composite scoring, graph clustering, advisory narratives, UI modal, CLI).
-* **Milestone 2 (Next)**: Attack-Path Chaining & Lateral Movement Analysis (MITRE ATT&CK technique mapping, multi-hop kill chain formulation, choke-point mitigation identification).
-* **Milestone 3**: Enterprise Context Enrichment & Bi-Directional Ticketing (CMDB asset mapping, automated GitHub PR patch generation, Jira/ServiceNow bi-directional sync).
+* **Milestone 2 (Complete)**: Attack-Path Chaining & Lateral Movement Analysis (MITRE ATT&CK technique mapping, defense zone hierarchy, multi-hop kill chain formulation, deterministic choke-point mitigation identification, web console timeline modal, CLI).
+* **Milestone 3 (Next)**: Enterprise Context Enrichment & Bi-Directional Ticketing (CMDB asset mapping, automated GitHub PR patch generation, Jira/ServiceNow bi-directional sync).

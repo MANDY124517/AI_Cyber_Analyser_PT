@@ -25,6 +25,8 @@ from schema.normalizer import SecurityEngineNormalizer
 from grounding.evaluator import GroundingEvaluator
 from benchmark.runner import BenchmarkRunner
 from benchmark.reporter import BenchmarkReporter
+from ai_advisory.correlation import CorrelationPipeline
+from ai_advisory.attack_path import AttackPathPipeline
 
 console = Console(force_terminal=True, highlight=False)
 
@@ -296,7 +298,6 @@ async def cmd_batch(args):
 
 def cmd_correlate(args):
     """Cluster findings by root cause and generate deduplicated AI advisory narratives."""
-    from ai_advisory.correlation import CorrelationPipeline
     runner = FindingsPipelineRunner(data_path=args.data)
     findings = runner.load_findings()
 
@@ -347,6 +348,67 @@ def cmd_correlate(args):
         with open(args.export, "w", encoding="utf-8") as f:
             f.write(report.model_dump_json(indent=2))
         console.print(f"\n[bold green]Exported correlation report to:[/] [cyan]{args.export}[/]")
+
+
+def cmd_attack_paths(args):
+    """Analyze multi-hop attack paths, lateral movement, and deterministic choke points."""
+    runner = FindingsPipelineRunner(data_path=args.data)
+    findings = runner.load_findings()
+    raw_findings = [f.model_dump() for f in findings]
+
+    console.print(f"\n[bold cyan]⚔️  Evaluating {len(findings)} findings for multi-hop attack paths & lateral pivots...[/]")
+    pipeline = AttackPathPipeline(findings=raw_findings)
+    report = pipeline.run_sync(generate_narratives=not args.no_narrative)
+
+    console.print(f"\n[bold green]✅ Discovered {report.total_paths_identified} Viable Attack Chains ({report.critical_paths_count} Critical / Crown-Jewel Compromises)[/]")
+    console.print(f"[bold yellow]🎯 Critical Choke Points:[/] [bold cyan]{', '.join(report.key_choke_points)}[/]\n")
+
+    table = Table(title="⚔️ Adversary Attack Paths & Kill Chains", show_lines=True)
+    table.add_column("Path ID", style="bold cyan", width=10)
+    table.add_column("Scenario Title", style="white", min_width=32)
+    table.add_column("Target Crown Jewel", style="yellow", width=26)
+    table.add_column("Hops", justify="center", width=6)
+    table.add_column("Choke Point", style="bold magenta", width=13)
+    table.add_column("Choke Asset", style="green", width=22)
+    table.add_column("Risk Score", justify="center", style="bold red", width=10)
+
+    for p in report.paths:
+        table.add_row(
+            p.path_id,
+            p.title,
+            p.target_crown_jewel,
+            str(len(p.hops)),
+            p.choke_point_finding_id,
+            p.choke_point_asset,
+            f"{p.composite_path_score:.1f}"
+        )
+
+    console.print(table)
+
+    # Print detailed path timelines and narratives
+    for p in report.paths:
+        console.print(f"\n[bold red]╔═══ {p.path_id}: {p.title} (Risk: {p.composite_path_score:.1f}/100) ═══╗[/]")
+        
+        # Hop timeline visualization
+        timeline_parts = []
+        for h in p.hops:
+            timeline_parts.append(f"[bold cyan]Step {h.step_number}:[/] [white]{h.finding_id}[/] on [green]{h.asset}[/] ([yellow]{h.stage}[/] | [dim]{h.mitre_technique_id}[/])")
+        console.print(" ──► ".join(timeline_parts))
+
+        console.print(f"\n[bold magenta]🎯 Choke Point:[/] [bold white]{p.choke_point_finding_id}[/] on [bold green]{p.choke_point_asset}[/]")
+        console.print(f"[dim]{p.choke_point_rationale}[/]")
+
+        if p.narrative:
+            console.print(f"\n[bold yellow]Executive Breach Scenario:[/] {p.narrative.executive_scenario}")
+            console.print("[bold white]Sequential Kill Chain Walkthrough:[/]")
+            for step in p.narrative.step_by_step_walkthrough:
+                console.print(f"  • {step}")
+            console.print(f"[bold cyan]Defensive Hunting Guidance:[/] {p.narrative.detection_guidance}")
+
+    if args.export:
+        with open(args.export, "w", encoding="utf-8") as f:
+            f.write(report.model_dump_json(indent=2))
+        console.print(f"\n[bold green]Exported attack paths report to:[/] [cyan]{args.export}[/]")
 
 
 def main():
@@ -400,6 +462,12 @@ def main():
     p_corr.add_argument("--export", default=None, help="Export correlation report JSON to path")
     p_corr.add_argument("--no-narrative", action="store_true", help="Skip AI narrative generation (clustering only)")
     p_corr.set_defaults(func=cmd_correlate)
+
+    # attack-paths
+    p_paths = subparsers.add_parser("attack-paths", help="Analyze multi-hop attack paths, lateral movement, and deterministic choke points")
+    p_paths.add_argument("--export", default=None, help="Export attack paths report JSON to path")
+    p_paths.add_argument("--no-narrative", action="store_true", help="Skip AI narrative generation (graph only)")
+    p_paths.set_defaults(func=cmd_attack_paths)
 
     args = parser.parse_args()
     args.func(args)

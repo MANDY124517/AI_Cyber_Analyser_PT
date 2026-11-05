@@ -174,3 +174,67 @@ class CorrelationReport(BaseModel):
     )
     clusters: List[CorrelationCluster] = Field(default_factory=list, description="Deduplicated root-cause clusters")
 
+
+
+# ============================================================================
+# MILESTONE 2: ATTACK-PATH CHAINING & LATERAL MOVEMENT MODELS
+# ============================================================================
+
+AttackStage = Literal[
+    "INITIAL_ACCESS",
+    "EXECUTION",
+    "PERSISTENCE",
+    "PRIVILEGE_ESCALATION",
+    "CREDENTIAL_ACCESS",
+    "DISCOVERY",
+    "LATERAL_MOVEMENT",
+    "COLLECTION",
+    "EXFILTRATION",
+    "IMPACT"
+]
+
+
+class AttackHop(BaseModel):
+    """A single deterministic stage/node in a chained attack path."""
+    step_number: int = Field(..., description="1-based chronological hop index in the attack path")
+    finding_id: str = Field(..., description="Finding identifier anchor (e.g. SEC-001)")
+    asset: str = Field(..., description="Target asset or service at this step")
+    title: str = Field(..., description="Title of the finding exploited at this step")
+    stage: AttackStage = Field(..., description="Cyber Kill Chain stage")
+    mitre_technique_id: str = Field(..., description="MITRE ATT&CK technique identifier (e.g. T1190)")
+    mitre_technique_name: str = Field(..., description="MITRE ATT&CK technique title (e.g. Exploit Public-Facing Application)")
+    prerequisites: str = Field(..., description="Prerequisite access or conditions required by the attacker")
+    attacker_gain: str = Field(..., description="Capabilities, tokens, or network foothold achieved after exploitation")
+
+
+class AttackPathNarrative(BaseModel):
+    """Schema-constrained AI narrative synthesizing the end-to-end breach scenario."""
+    executive_scenario: str = Field(..., description="1-2 sentence high-level breach narrative for leadership")
+    step_by_step_walkthrough: List[str] = Field(..., description="Sequential walkthrough of how the attacker pivots across nodes")
+    choke_point_justification: str = Field(..., description="Detailed explanation of why remediating the choke point severs the chain")
+    detection_guidance: str = Field(..., description="Actionable SIEM / EDR detection queries or log hunting rules")
+
+
+class AttackPath(BaseModel):
+    """Deterministic multi-hop attack path linking vulnerabilities into an adversary kill chain."""
+    path_id: str = Field(..., description="Unique path identifier (e.g. PATH-001)")
+    title: str = Field(..., description="Descriptive scenario title (e.g. Internet-to-Core Database Breach)")
+    target_crown_jewel: str = Field(..., description="Ultimate high-value target asset or data store (e.g. prod-db, corp-s3)")
+    initial_access_finding_id: str = Field(..., description="Entry point finding ID")
+    choke_point_finding_id: str = Field(..., description="The single highest-leverage finding to fix to break the entire path")
+    choke_point_asset: str = Field(..., description="Asset where the choke point finding resides")
+    choke_point_rationale: str = Field(..., description="Deterministic justification for why this node is the critical choke point")
+    composite_path_score: float = Field(..., ge=0.0, le=100.0, description="Aggregate exploitability risk score of the attack path")
+    hops: List[AttackHop] = Field(default_factory=list, description="Ordered sequence of attack hops")
+    narrative: Optional[AttackPathNarrative] = Field(None, description="Grounded AI breach narrative")
+
+
+class AttackPathReport(BaseModel):
+    """Complete attack-path chaining and lateral movement analysis report."""
+    report_title: str = "Attack-Path Chaining & Lateral Movement Analysis Report"
+    generated_at: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
+    total_findings_evaluated: int = Field(..., description="Number of findings evaluated for chaining")
+    total_paths_identified: int = Field(..., description="Number of viable multi-hop attack paths discovered")
+    critical_paths_count: int = Field(..., description="Number of paths terminating in crown-jewel compromise")
+    key_choke_points: List[str] = Field(default_factory=list, description="Unique finding IDs that act as critical choke points")
+    paths: List[AttackPath] = Field(default_factory=list, description="Discovered attack paths sorted by composite risk")

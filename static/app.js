@@ -138,6 +138,25 @@ const inspClusterMembersList = document.getElementById('insp-cluster-members-lis
 
 let cachedCorrelationReport = null;
 
+// Milestone 2: Attack Paths Elements
+const attackPathsModal = document.getElementById('attack-paths-modal');
+const btnOpenAttackPaths = document.getElementById('btn-open-attack-paths');
+const btnCloseAttackPaths = document.getElementById('btn-close-attack-paths');
+const btnRunFastPaths = document.getElementById('btn-run-fast-paths');
+const btnRunAiPaths = document.getElementById('btn-run-ai-paths');
+const btnRunAiPathsText = document.getElementById('btn-run-ai-paths-text');
+const pathsStatTotal = document.getElementById('paths-stat-total');
+const pathsStatCritical = document.getElementById('paths-stat-critical');
+const pathsStatChokepoints = document.getElementById('paths-stat-chokepoints');
+const attackPathsContainer = document.getElementById('attack-paths-container');
+
+// Inspector Attack Paths Tab Elements
+const inspPathCountBadge = document.getElementById('insp-path-count-badge');
+const inspPathStatusText = document.getElementById('insp-path-status-text');
+const inspPathsList = document.getElementById('insp-paths-list');
+
+let cachedAttackPathsReport = null;
+
 // Tabs
 const tabNavBtns = document.querySelectorAll('.tab-nav-btn');
 const tabContentPanels = document.querySelectorAll('.tab-content-panel');
@@ -442,8 +461,27 @@ function setupEventListeners() {
         btnRunAiCluster.addEventListener('click', () => runCorrelation(true));
     }
 
+    // Milestone 2: Attack Paths Modal Events
+    if (btnOpenAttackPaths) {
+        btnOpenAttackPaths.addEventListener('click', () => {
+            openModal(attackPathsModal);
+            if (!cachedAttackPathsReport) {
+                runAttackPaths(false);
+            }
+        });
+    }
+    if (btnCloseAttackPaths) {
+        btnCloseAttackPaths.addEventListener('click', () => closeModal(attackPathsModal));
+    }
+    if (btnRunFastPaths) {
+        btnRunFastPaths.addEventListener('click', () => runAttackPaths(false));
+    }
+    if (btnRunAiPaths) {
+        btnRunAiPaths.addEventListener('click', () => runAttackPaths(true));
+    }
+
     // Close on backdrop click
-    [importModal, sandboxModal, exportModal, logsModal, tosModal, privacyModal, correlationModal].forEach(modal => {
+    [importModal, sandboxModal, exportModal, logsModal, tosModal, privacyModal, correlationModal, attackPathsModal].forEach(modal => {
         if (modal) {
             modal.addEventListener('click', (e) => {
                 if (e.target === modal) closeModal(modal);
@@ -863,6 +901,9 @@ function renderInspector(item) {
 
     // Populate Milestone 1 Correlation tab
     updateFindingClusterTab(f.id);
+
+    // Populate Milestone 2 Attack Path tab
+    updateFindingAttackPathTab(f.id);
 }
 
 function formatText(str) {
@@ -1059,6 +1100,252 @@ async function updateFindingClusterTab(findingId) {
             inspClusterMembersList.appendChild(btn);
         });
     }
+}
+
+
+// ============================================================================
+// Milestone 2: Attack-Path Chaining & Lateral Movement UI Logic
+// ============================================================================
+
+async function runAttackPaths(withNarratives = false) {
+    if (btnRunAiPaths && withNarratives) {
+        btnRunAiPaths.disabled = true;
+        if (btnRunAiPathsText) btnRunAiPathsText.textContent = 'Generating Narratives...';
+    }
+    if (btnRunFastPaths && !withNarratives) {
+        btnRunFastPaths.disabled = true;
+    }
+
+    try {
+        const resp = await fetch(`/api/attack-paths/generate?narrative=${withNarratives}`, { method: 'POST' });
+        if (!resp.ok) throw new Error('Attack path analysis failed');
+        const report = await resp.json();
+        cachedAttackPathsReport = report;
+        renderAttackPathsModal(report);
+
+        if (selectedFindingId) {
+            updateFindingAttackPathTab(selectedFindingId);
+        }
+    } catch (err) {
+        console.error('Attack path error:', err);
+        alert('Failed to evaluate attack paths. Check server logs.');
+    } finally {
+        if (btnRunAiPaths) {
+            btnRunAiPaths.disabled = false;
+            if (btnRunAiPathsText) btnRunAiPathsText.textContent = 'Analyze with narratives';
+        }
+        if (btnRunFastPaths) {
+            btnRunFastPaths.disabled = false;
+        }
+    }
+}
+
+function renderAttackPathsModal(report) {
+    if (!report) return;
+    if (pathsStatTotal) pathsStatTotal.textContent = report.total_paths_identified;
+    if (pathsStatCritical) pathsStatCritical.textContent = report.critical_paths_count;
+    if (pathsStatChokepoints) pathsStatChokepoints.textContent = (report.key_choke_points || []).length;
+
+    if (!attackPathsContainer) return;
+    attackPathsContainer.innerHTML = '';
+
+    if (!report.paths || report.paths.length === 0) {
+        attackPathsContainer.innerHTML = '<p style="color: var(--text-muted); font-size: 12px;">No multi-hop attack paths identified across current findings.</p>';
+        return;
+    }
+
+    report.paths.forEach(p => {
+        const card = document.createElement('div');
+        card.className = 'path-card';
+
+        // Header Row
+        const headerRow = document.createElement('div');
+        headerRow.className = 'path-header-row';
+
+        const titleGroup = document.createElement('div');
+        titleGroup.className = 'path-title-group';
+
+        const idSpan = document.createElement('span');
+        idSpan.className = 'path-id-tag';
+        idSpan.textContent = p.path_id;
+
+        const titleH = document.createElement('span');
+        titleH.className = 'path-title';
+        titleH.textContent = p.title;
+
+        const targetSpan = document.createElement('span');
+        targetSpan.className = 'path-crown-target';
+        targetSpan.textContent = `Target Crown Jewel: ${p.target_crown_jewel}`;
+
+        titleGroup.appendChild(idSpan);
+        titleGroup.appendChild(titleH);
+        titleGroup.appendChild(targetSpan);
+
+        const scoreBadge = document.createElement('span');
+        scoreBadge.className = 'metric-badge badge-critical';
+        scoreBadge.style.fontFamily = 'var(--font-mono)';
+        scoreBadge.textContent = `Risk: ${p.composite_path_score.toFixed(1)} / 100`;
+
+        headerRow.appendChild(titleGroup);
+        headerRow.appendChild(scoreBadge);
+        card.appendChild(headerRow);
+
+        // Choke Point Box
+        const chokeBox = document.createElement('div');
+        chokeBox.className = 'choke-point-box';
+        chokeBox.innerHTML = `
+            <div class="choke-point-label">
+                <span class="icon" style="width: 14px; height: 14px;">
+                    <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"></circle><line x1="22" y1="12" x2="18" y2="12"></line><line x1="6" y1="12" x2="2" y2="12"></line><line x1="12" y1="6" x2="12" y2="2"></line><line x1="12" y1="22" x2="12" y2="18"></line></svg>
+                </span>
+                Deterministic Choke Point: ${p.choke_point_finding_id} on ${p.choke_point_asset}
+            </div>
+            <div class="choke-point-desc">${formatText(p.choke_point_rationale)}</div>
+        `;
+        card.appendChild(chokeBox);
+
+        // Hop Timeline
+        const timeline = document.createElement('div');
+        timeline.className = 'hop-timeline';
+
+        (p.hops || []).forEach((h, idx) => {
+            const pill = document.createElement('div');
+            const isChoke = h.finding_id === p.choke_point_finding_id;
+            pill.className = `hop-step-pill ${isChoke ? 'is-choke' : ''}`;
+            pill.title = `Click to inspect ${h.finding_id} on ${h.asset}`;
+            pill.innerHTML = `
+                <span class="hop-number">#${h.step_number}</span>
+                <span class="hop-fid">${h.finding_id}</span>
+                <span class="hop-stage-badge">${h.stage}</span>
+                <span style="font-size: 10px; color: var(--text-muted); font-family: var(--font-mono);">${h.mitre_technique_id}</span>
+            `;
+            pill.addEventListener('click', () => {
+                if (attackPathsModal) closeModal(attackPathsModal);
+                navigateToFinding(h.finding_id);
+            });
+            timeline.appendChild(pill);
+
+            if (idx < p.hops.length - 1) {
+                const arr = document.createElement('span');
+                arr.className = 'hop-arrow-connector';
+                arr.textContent = '──►';
+                timeline.appendChild(arr);
+            }
+        });
+        card.appendChild(timeline);
+
+        // Narrative Box (if present)
+        if (p.narrative) {
+            const narrBox = document.createElement('div');
+            narrBox.className = 'narrative-box';
+
+            const scenarioP = document.createElement('p');
+            scenarioP.className = 'narrative-scenario';
+            scenarioP.innerHTML = `<strong>Adversary Scenario:</strong> ${formatText(p.narrative.executive_scenario)}`;
+            narrBox.appendChild(scenarioP);
+
+            if (p.narrative.step_by_step_walkthrough && p.narrative.step_by_step_walkthrough.length > 0) {
+                const list = document.createElement('ol');
+                list.className = 'narrative-walkthrough-list';
+                p.narrative.step_by_step_walkthrough.forEach(step => {
+                    const li = document.createElement('li');
+                    li.textContent = formatText(step);
+                    list.appendChild(li);
+                });
+                narrBox.appendChild(list);
+            }
+
+            if (p.narrative.detection_guidance) {
+                const detBox = document.createElement('div');
+                detBox.className = 'narrative-detection-box';
+                detBox.textContent = formatText(p.narrative.detection_guidance);
+                narrBox.appendChild(detBox);
+            }
+
+            card.appendChild(narrBox);
+        }
+
+        attackPathsContainer.appendChild(card);
+    });
+}
+
+async function updateFindingAttackPathTab(findingId) {
+    if (!inspPathStatusText || !inspPathsList) return;
+
+    if (!cachedAttackPathsReport) {
+        try {
+            const resp = await fetch('/api/attack-paths');
+            if (resp.ok) {
+                cachedAttackPathsReport = await resp.json();
+            }
+        } catch (e) {}
+    }
+
+    if (!cachedAttackPathsReport || !cachedAttackPathsReport.paths) {
+        if (inspPathCountBadge) inspPathCountBadge.textContent = '0 Paths';
+        inspPathStatusText.textContent = 'Attack path analysis not yet evaluated. Click "Attack paths" in the header to run.';
+        inspPathsList.innerHTML = '';
+        return;
+    }
+
+    const linkedPaths = cachedAttackPathsReport.paths.filter(p =>
+        (p.hops || []).some(h => h.finding_id === findingId)
+    );
+
+    if (inspPathCountBadge) {
+        inspPathCountBadge.textContent = `${linkedPaths.length} Path${linkedPaths.length === 1 ? '' : 's'}`;
+    }
+
+    if (linkedPaths.length === 0) {
+        inspPathStatusText.textContent = 'This finding is currently isolated and does not bridge into active multi-hop attack paths.';
+        inspPathsList.innerHTML = '<p style="color: var(--text-muted); font-size: 11.5px;">No adversary kill chains traversing this asset.</p>';
+        return;
+    }
+
+    inspPathStatusText.textContent = `Finding participates in ${linkedPaths.length} multi-hop kill chain scenario${linkedPaths.length === 1 ? '' : 's'}.`;
+    inspPathsList.innerHTML = '';
+
+    linkedPaths.forEach(p => {
+        const item = document.createElement('div');
+        item.style.cssText = 'background: var(--surface-card); border: 1px solid var(--hairline); border-radius: var(--radius-control); padding: 12px; display: flex; flex-direction: column; gap: 8px;';
+
+        const isChoke = p.choke_point_finding_id === findingId;
+        const isEntry = p.initial_access_finding_id === findingId;
+        const roleBadge = isChoke
+            ? '<span class="metric-badge badge-critical">CRITICAL CHOKE POINT</span>'
+            : (isEntry ? '<span class="metric-badge badge-p1">INITIAL ACCESS INGRESS</span>' : '<span class="metric-badge badge-p2">LATERAL PIVOT</span>');
+
+        item.innerHTML = `
+            <div style="display: flex; justify-content: space-between; align-items: center;">
+                <span style="font-family: var(--font-mono); font-size: 11px; font-weight: 600; color: var(--accent);">${p.path_id}</span>
+                ${roleBadge}
+            </div>
+            <div style="font-size: 12.5px; font-weight: 500; color: var(--text-primary);">${p.title}</div>
+            <div style="font-size: 11px; color: var(--text-muted);">Target: <span style="font-family: var(--font-mono); color: var(--text-secondary);">${p.target_crown_jewel}</span></div>
+            <div style="font-size: 11px; color: var(--text-secondary); background: var(--surface-deep); padding: 6px 8px; border-radius: 4px; border-left: 2px solid ${isChoke ? 'var(--sev-crit-text)' : 'var(--accent)'};">
+                ${isChoke ? '<strong>Severing this finding permanently breaks the entire attack chain!</strong> ' : ''}${formatText(p.choke_point_rationale)}
+            </div>
+        `;
+
+        const viewBtn = document.createElement('button');
+        viewBtn.className = 'btn btn-secondary btn-xs';
+        viewBtn.style.alignSelf = 'flex-start';
+        viewBtn.innerHTML = `
+            <span class="icon"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"></circle><line x1="22" y1="12" x2="18" y2="12"></line><line x1="6" y1="12" x2="2" y2="12"></line><line x1="12" y1="6" x2="12" y2="2"></line><line x1="12" y1="22" x2="12" y2="18"></line></svg></span>
+            View full chain in modal
+        `;
+        viewBtn.addEventListener('click', () => {
+            openModal(attackPathsModal);
+            if (!cachedAttackPathsReport) {
+                runAttackPaths(false);
+            } else {
+                renderAttackPathsModal(cachedAttackPathsReport);
+            }
+        });
+        item.appendChild(viewBtn);
+
+        inspPathsList.appendChild(item);
+    });
 }
 
 

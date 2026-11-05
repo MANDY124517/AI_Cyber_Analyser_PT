@@ -286,5 +286,10 @@ from ai_advisory.models import (
     CorrelationNarrative,
     CorrelationCluster,
     CorrelationReport,
+    AttackStage,
+    AttackHop,
+    AttackPathNarrative,
+    AttackPath,
+    AttackPathReport,
 )
 

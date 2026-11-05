@@ -43,7 +43,8 @@ from grounding.models import GroundingEvaluationResult
 from benchmark.runner import BenchmarkRunner
 from benchmark.metrics import ModelBenchmarkResult
 from ai_advisory.correlation import CorrelationPipeline
-from ai_advisory.models import CorrelationReport, CorrelationCluster
+from ai_advisory.attack_path import AttackPathPipeline
+from ai_advisory.models import CorrelationReport, CorrelationCluster, AttackPathReport, AttackPath
 
 app = FastAPI(
     title="CyberTriage AI Security Finding Analysis & Grounding API",
@@ -88,6 +89,8 @@ correlation_pipeline = CorrelationPipeline()
 state: Dict[str, EnrichedFinding] = {}
 correlation_clusters: Dict[str, CorrelationCluster] = {}
 latest_correlation_report: Optional[CorrelationReport] = None
+attack_paths_store: Dict[str, AttackPath] = {}
+latest_attack_path_report: Optional[AttackPathReport] = None
 
 
 def _init_default_findings():
@@ -458,6 +461,74 @@ async def get_correlation_cluster(cluster_id: str):
         "cluster": cl.model_dump(mode="json"),
         "findings": member_records
     }
+
+
+# ============================================================================
+# Milestone 2: Attack-Path Chaining & Lateral Movement Endpoints
+# ============================================================================
+
+@app.post("/api/attack-paths/generate", response_model=AttackPathReport)
+async def generate_attack_paths(
+    findings: Optional[List[Dict[str, Any]]] = Body(None),
+    narrative: bool = Query(True, description="Generate AI breach narratives for discovered attack paths")
+):
+    """
+    Deterministically discover multi-hop attack paths, identify critical choke points,
+    and generate grounded breach narratives.
+    """
+    global latest_attack_path_report, attack_paths_store
+
+    target_findings = findings or [item.finding.model_dump() for item in state.values()]
+    pipeline = AttackPathPipeline(findings=target_findings)
+    report = await pipeline.run(generate_narratives=narrative)
+
+    attack_paths_store.clear()
+    for p in report.paths:
+        attack_paths_store[p.path_id] = p
+
+    latest_attack_path_report = report
+    return report
+
+
+@app.get("/api/attack-paths", response_model=AttackPathReport)
+async def get_attack_paths():
+    """Retrieve the latest attack-path chaining analysis report."""
+    global latest_attack_path_report, attack_paths_store
+    if latest_attack_path_report is not None:
+        return latest_attack_path_report
+
+    target_findings = [item.finding.model_dump() for item in state.values()]
+    pipeline = AttackPathPipeline(findings=target_findings)
+    report = pipeline.run_sync(generate_narratives=True)
+
+    attack_paths_store.clear()
+    for p in report.paths:
+        attack_paths_store[p.path_id] = p
+
+    latest_attack_path_report = report
+    return report
+
+
+@app.get("/api/attack-paths/{path_id}", response_model=AttackPath)
+async def get_attack_path_by_id(path_id: str):
+    """Retrieve full details, hops, choke point rationale, and narrative for a specific attack path."""
+    global latest_attack_path_report, attack_paths_store
+    pid = path_id.upper()
+    if pid not in attack_paths_store:
+        if not attack_paths_store:
+            # Generate synchronously if store is empty
+            target_findings = [item.finding.model_dump() for item in state.values()]
+            pipeline = AttackPathPipeline(findings=target_findings)
+            report = pipeline.run_sync(generate_narratives=True)
+            attack_paths_store.clear()
+            for p in report.paths:
+                attack_paths_store[p.path_id] = p
+            latest_attack_path_report = report
+
+        if pid not in attack_paths_store:
+            raise HTTPException(status_code=404, detail=f"Attack path '{path_id}' not found")
+
+    return attack_paths_store[pid]
 
 
 # Grounding & Schema Endpoints

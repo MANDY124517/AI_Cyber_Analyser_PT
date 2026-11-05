@@ -57,6 +57,12 @@
                     </span>
                     Finding clusters
                 </button>
+                <button class="btn btn-secondary btn-xs" id="btn-open-attack-paths" title="View Attack Paths & Choke Point Analysis">
+                    <span class="icon">
+                        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"></circle><line x1="22" y1="12" x2="18" y2="12"></line><line x1="6" y1="12" x2="2" y2="12"></line><line x1="12" y1="6" x2="12" y2="2"></line><line x1="12" y1="22" x2="12" y2="18"></line></svg>
+                    </span>
+                    Attack paths
+                </button>
                 <button class="btn btn-secondary btn-xs" id="btn-export-menu">
                     <span class="icon">
                         <svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
@@ -252,6 +258,10 @@
                         <button class="tab-nav-btn" data-tab="tab-correlation" role="tab" aria-selected="false">
                             <span class="icon"><svg viewBox="0 0 24 24"><circle cx="18" cy="5" r="3"></circle><circle cx="6" cy="12" r="3"></circle><circle cx="18" cy="19" r="3"></circle><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"></line><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"></line></svg></span>
                             Root-cause cluster
+                        </button>
+                        <button class="tab-nav-btn" data-tab="tab-attack-paths" role="tab" aria-selected="false">
+                            <span class="icon"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"></circle><line x1="22" y1="12" x2="18" y2="12"></line><line x1="6" y1="12" x2="2" y2="12"></line><line x1="12" y1="6" x2="12" y2="2"></line><line x1="12" y1="22" x2="12" y2="18"></line></svg></span>
+                            Attack paths
                         </button>
                     </nav>
 
@@ -485,6 +495,24 @@
                                 <div id="insp-cluster-members-list" style="display: flex; flex-direction: column; gap: 8px;">
                                     <p style="color: var(--text-muted); font-size: 11.5px;">No cluster selected.</p>
                                 </div>
+                            </div>
+                        </div>
+
+                        <!-- 7. ATTACK PATHS VIEW -->
+                        <div class="tab-content-panel" id="tab-attack-paths" role="tabpanel">
+                            <div class="section-card">
+                                <div style="display: flex; justify-content: space-between; align-items: center;">
+                                    <span class="section-header-title">
+                                        <span class="icon"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"></circle><line x1="22" y1="12" x2="18" y2="12"></line><line x1="6" y1="12" x2="2" y2="12"></line><line x1="12" y1="6" x2="12" y2="2"></line><line x1="12" y1="22" x2="12" y2="18"></line></svg></span>
+                                        Kill-chain attack paths
+                                    </span>
+                                    <span class="metric-badge badge-critical" id="insp-path-count-badge">0 Paths</span>
+                                </div>
+                                <p class="section-lead-text" id="insp-path-status-text">Multi-hop adversary pathways involving this finding.</p>
+                            </div>
+
+                            <div id="insp-paths-list" style="display: flex; flex-direction: column; gap: 10px;">
+                                <p style="color: var(--text-muted); font-size: 11.5px;">Click "Attack paths" in the top bar to evaluate kill chains across the fleet.</p>
                             </div>
                         </div>
                     </div>
@@ -782,6 +810,57 @@
                     <!-- Clusters List Container -->
                     <div id="corr-clusters-container" style="max-height: 480px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px;">
                         <p style="color: var(--text-muted); font-size: 12px;">Run correlation to group findings into unified root causes.</p>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- MODAL: ATTACK PATHS & CHOKE POINT ANALYSIS -->
+        <div class="modal-backdrop" id="attack-paths-modal" style="display: none;" role="dialog" aria-modal="true" aria-labelledby="paths-modal-title">
+            <div class="modal-dialog modal-lg" style="max-width: 980px;">
+                <div class="modal-header-bar">
+                    <span class="modal-header-title" id="paths-modal-title">
+                        <span class="icon"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"></circle><line x1="22" y1="12" x2="18" y2="12"></line><line x1="6" y1="12" x2="2" y2="12"></line><line x1="12" y1="6" x2="12" y2="2"></line><line x1="12" y1="22" x2="12" y2="18"></line></svg></span>
+                        Adversary attack paths & deterministic choke points
+                    </span>
+                    <button class="modal-close-btn" id="btn-close-attack-paths" aria-label="Close modal">
+                        <span class="icon"><svg viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></span>
+                    </button>
+                </div>
+                <div class="modal-body-content">
+                    <!-- Clean Attack Path Telemetry Ribbon -->
+                    <div class="three-col-grid" style="background-color: var(--surface-card); border: 1px solid var(--hairline); border-radius: var(--radius-control); padding: 14px 16px;">
+                        <div>
+                            <div style="font-size: 11px; color: var(--text-muted);">Viable kill chains</div>
+                            <div id="paths-stat-total" style="font-family: var(--font-mono); font-size: 20px; font-weight: 500; color: var(--text-primary); margin-top: 2px;">--</div>
+                        </div>
+                        <div>
+                            <div style="font-size: 11px; color: var(--text-muted);">Crown-jewel targets</div>
+                            <div id="paths-stat-critical" style="font-family: var(--font-mono); font-size: 20px; font-weight: 500; color: var(--status-critical-text); margin-top: 2px;">--</div>
+                        </div>
+                        <div>
+                            <div style="font-size: 11px; color: var(--text-muted);">Critical choke points</div>
+                            <div id="paths-stat-chokepoints" style="font-family: var(--font-mono); font-size: 20px; font-weight: 500; color: var(--accent); margin-top: 2px;">--</div>
+                        </div>
+                    </div>
+
+                    <div style="display: flex; justify-content: space-between; align-items: center;">
+                        <div style="display: flex; gap: 8px;">
+                            <button class="btn btn-secondary btn-xs" id="btn-run-fast-paths">
+                                <span class="icon"><svg viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg></span>
+                                Graph discovery
+                            </button>
+                            <button class="btn btn-primary btn-xs" id="btn-run-ai-paths">
+                                <span class="icon"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg></span>
+                                <span id="btn-run-ai-paths-text">Analyze with narratives</span>
+                            </button>
+                        </div>
+                        <span style="font-size: 11px; color: var(--text-muted); font-family: var(--font-mono);">Multi-hop traversal &bull; MITRE ATT&CK &bull; Choke points</span>
+                    </div>
+
+                    <!-- Attack Paths List Container -->
+                    <div id="attack-paths-container" style="max-height: 520px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px;">
+                        <p style="color: var(--text-muted); font-size: 12px;">Evaluating multi-hop attack paths and lateral movement...</p>
                     </div>
                 </div>
             </div>
