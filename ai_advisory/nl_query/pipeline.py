@@ -50,3 +50,4 @@ class NLQueryPipeline:
     ) -> NLQueryResult:
         """Execute pre-compiled StructuredFilterQuery directly against inventory."""
         return self.executor.execute(query, findings)
+

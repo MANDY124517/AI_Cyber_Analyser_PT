@@ -73,3 +73,4 @@ class CorrelationPipeline:
             cl.narrative = self.narrator.generate_narrative_sync(cl, members)
 
         return report
+

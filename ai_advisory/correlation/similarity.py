@@ -134,3 +134,4 @@ def compute_pairwise_similarity(f1: Any, f2: Any) -> float:
     # 4. Standard weighted formula
     score = (0.35 * comp_sim) + (0.35 * cat_sim) + (0.30 * asset_sim)
     return round(score, 3)
+

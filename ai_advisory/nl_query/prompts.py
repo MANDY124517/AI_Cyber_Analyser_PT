@@ -59,3 +59,4 @@ def build_nl_query_prompt(user_query: str) -> str:
         f"QUERY: \"{user_query.strip()}\"\n\n"
         "Return ONLY the raw JSON object. Do not enclose in markdown fences."
     )
+

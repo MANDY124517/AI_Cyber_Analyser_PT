@@ -168,3 +168,4 @@ class MITREMapper:
             "prerequisites": "Network access to vulnerable endpoint",
             "attacker_gain": "Unauthorized interaction with application logic",
         }
+

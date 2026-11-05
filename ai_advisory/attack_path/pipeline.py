@@ -68,3 +68,4 @@ class AttackPathPipeline:
                 )
 
         return report
+

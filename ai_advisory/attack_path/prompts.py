@@ -63,3 +63,4 @@ def build_attack_path_user_prompt(path: AttackPath, findings_context: Dict[str, 
         f"ATTACK PATH DATA:\n{json.dumps(prompt_payload, indent=2)}\n\n"
         "Return ONLY the JSON object conforming to the required schema."
     )
+

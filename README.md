@@ -225,14 +225,13 @@ python -m venv venv
 source venv/bin/activate
 
 # Install dependencies
-pip install -r Security/requirements.txt
+pip install -r requirements.txt
 ```
 
 ### 5.3 Launch the Web Console
 ```bash
 # Run the FastAPI server
-$env:PYTHONPATH="C:\AI_Advisory\Security;C:\AI_Advisory"
-python -m uvicorn Security.api.server:app --host 127.0.0.1 --port 8000 --reload
+python -m uvicorn api.server:app --host 127.0.0.1 --port 8000 --reload
 ```
 Open **`http://127.0.0.1:8000`** in your browser:
 * Explore the active findings queue and filter by severity or vulnerability category.
@@ -248,35 +247,35 @@ The unified CLI provides command-line control over all pipeline capabilities:
 
 ```bash
 # List all findings in queue with severity and asset metadata
-python Security/cli.py list
+python cli.py list
 
 # Run AI triage on a single finding
-python Security/cli.py analyze --id SEC-001
+python cli.py analyze --id SEC-001
 
 # Execute Milestone 1 finding correlation & deduplication
-python Security/cli.py correlate
+python cli.py correlate
 
 # Run correlation with LLM advisory narratives enabled
-python Security/cli.py correlate --with-narrative
+python cli.py correlate --with-narrative
 
 # Execute Milestone 2 attack-path chaining, lateral movement & choke-point analysis
-python Security/cli.py attack-paths
+python cli.py attack-paths
 
 # Run attack paths analysis and export to structured JSON
-python Security/cli.py attack-paths --export attack_paths_report.json
+python cli.py attack-paths --export attack_paths_report.json
 
 # Execute Milestone 3 natural language query over findings inventory
-python Security/cli.py query "Show critical findings in prod with EPSS > 40%"
-python Security/cli.py query "Find vulnerabilities listed on CISA KEV"
-python Security/cli.py query "Show top 5 findings by risk" --export query_results.json
+python cli.py query "Show critical findings in prod with EPSS > 40%"
+python cli.py query "Find vulnerabilities listed on CISA KEV"
+python cli.py query "Show top 5 findings by risk" --export query_results.json
 
 # Run batch analysis and export reports in multiple formats
-python Security/cli.py batch --format json --output report.json
-python Security/cli.py batch --format markdown --output report.md
-python Security/cli.py batch --format html --output report.html
+python cli.py batch --format json --output report.json
+python cli.py batch --format markdown --output report.md
+python cli.py batch --format html --output report.html
 
 # Run local Ollama model benchmarks
-python Security/cli.py benchmark --models "qwen2.5:7b,hermes3:3b"
+python cli.py benchmark --models "qwen2.5:7b,hermes3:3b"
 ```
 
 ---
@@ -333,9 +332,8 @@ The platform exposes an OpenAPI-compliant REST API (`http://127.0.0.1:8000/docs`
 The platform maintains an automated test suite with **100% pass rate (60 / 60 tests)**:
 
 ```bash
-# Run the complete test suite across Security and ai_advisory
-$env:PYTHONPATH="C:\AI_Advisory\Security;C:\AI_Advisory"
-python -m pytest Security/tests ai_advisory/tests -v
+# Run the complete test suite across unit, integration, and advisory modules
+python -m pytest tests ai_advisory/tests -v
 ```
 
 ### Test Suite Breakdown:
@@ -359,65 +357,65 @@ python -m pytest Security/tests ai_advisory/tests -v
 ```
 c:\AI_Advisory\
 ├── README.md                          # Master project documentation
+├── cli.py                             # Unified platform CLI tool (analyze, correlate, attack-paths, query)
+├── models.py                          # Unified finding models, analyses, and report structures
+├── requirements.txt                   # Platform Python dependencies
 ├── docs/
 │   ├── PROJECT_PHASE_PLAN.md          # Multi-milestone roadmap & implementation tracker
 │   ├── MILESTONE_1_IMPLEMENTATION_PLAN.md # Milestone 1 architectural specification
 │   ├── MILESTONE_2_IMPLEMENTATION_PLAN.md # Milestone 2 architectural specification
 │   └── MILESTONE_3_IMPLEMENTATION_PLAN.md # Milestone 3 architectural specification
 │
-├── ai_advisory/                       # Core AI Advisory & Intelligence Package
-│   ├── models.py                      # Threat intel, SSVC, narrative, cluster, attack-path, and NL filter models
-│   ├── cli.py                         # Standalone advisory CLI
-│   ├── threat_intel/
-│   │   ├── epss_client.py             # FIRST.org EPSS client with local caching
-│   │   ├── cisa_kev_client.py         # CISA KEV catalog client
-│   │   └── intel_aggregator.py        # Threat intelligence aggregator
-│   ├── prioritization/
-│   │   └── matrix.py                  # SSVC decision tree & composite risk formula
-│   ├── correlation/
-│   │   ├── similarity.py              # Pairwise composite similarity calculator
-│   │   ├── clusterer.py               # Deterministic graph clusterer & taxonomy classifier
-│   │   ├── prompts.py                 # Isolated prompt templates for cluster advisory
-│   │   ├── narrative.py               # Cluster advisory narrative generator
-│   │   └── pipeline.py                # End-to-end correlation pipeline
-│   ├── attack_path/                   # Milestone 2: Attack Path Chaining & Choke Points
-│   │   ├── mitre_mapper.py            # Deterministic MITRE ATT&CK technique & stage mapper
-│   │   ├── chain_builder.py           # Multi-hop capability graph builder & choke point selector
-│   │   ├── prompts.py                 # Isolated prompt templates for breach narratives
-│   │   ├── narrative.py               # Grounded AI breach narrator & SIEM rule generator
-│   │   └── pipeline.py                # Attack-path analysis orchestrator
-│   ├── nl_query/                      # Milestone 3: Natural Language Query Engine (NL-to-Filter)
-│   │   ├── compiler.py                # AI query compiler with 100% deterministic heuristic fallback
-│   │   ├── executor.py                # Mathematical in-memory query executor (zero hallucinations)
-│   │   ├── prompts.py                 # Schema-constrained system and few-shot compilation prompts
-│   │   └── pipeline.py                # End-to-end NL query pipeline orchestrator
-│   ├── narrative/
-│   │   └── generator.py               # Finding prioritization narrative generator
-│   ├── data/                          # Bundled offline threat catalogs & sample findings
-│   └── tests/                         # Pytest suite for advisory, correlation, attack paths & NL query
+├── api/
+│   └── server.py                      # FastAPI application & REST routing
+├── pipeline/
+│   ├── ai_engine.py                   # Multi-provider LLM adapter & dynamic heuristics
+│   ├── runner.py                      # FindingsPipelineRunner & export compiler
+│   ├── prompts.py                     # System cyber prompts & isolated payloads
+│   └── json_repair.py                 # Multi-stage self-healing JSON parser
+├── grounding/
+│   ├── evaluator.py                   # 13-rule deterministic grounding evaluator
+│   ├── guardian.py                    # IBM Granite Guardian 3 (8B) safety filter
+│   └── rules.py                       # Formal cybersecurity grounding rule definitions
+├── schema/                            # Context payloads, normalizers, and JSON schemas
+├── static/
+│   ├── index.html                     # Unslopped Graphite operations console UI with NL search & AST banner
+│   ├── styles.css                     # 4px grid, neutral ramp, AST pills instrument styling
+│   └── app.js                         # Client controller, finding inspector, query runner & filter renderer
+├── data/
+│   └── findings.json                  # 15 benchmark enterprise security findings
+├── tests/                             # 36 unit, grounding, hallucination, correlation, attack path & NL query API tests
 │
-└── Security/                          # Enterprise Platform Core & Web Console
-    ├── models.py                      # FindingAnalysis, SecurityFinding, BatchReport, AttackPath, StructuredFilterQuery
-    ├── cli.py                         # Unified platform CLI tool (analyze, correlate, attack-paths, query)
-    ├── api/
-    │   └── server.py                  # FastAPI application & REST routing
-    ├── pipeline/
-    │   ├── ai_engine.py               # Multi-provider LLM adapter & dynamic heuristics
-    │   ├── runner.py                  # FindingsPipelineRunner & export compiler
-    │   ├── prompts.py                 # System cyber prompts & isolated payloads
-    │   └── json_repair.py             # Multi-stage self-healing JSON parser
-    ├── grounding/
-    │   ├── evaluator.py               # 13-rule deterministic grounding evaluator
-    │   ├── guardian.py                # IBM Granite Guardian 3 (8B) safety filter
-    │   └── rules.py                   # Formal cybersecurity grounding rule definitions
-    ├── schema/                        # Context payloads, normalizers, and JSON schemas
-    ├── static/
-    │   ├── index.html                 # Unslopped Graphite operations console UI with NL search & AST banner
-    │   ├── styles.css                 # 4px grid, neutral ramp, AST pills instrument styling
-    │   └── app.js                     # Client controller, finding inspector, query runner & filter renderer
-    ├── data/
-    │   └── findings.json              # 15 benchmark enterprise security findings
-    └── tests/                         # 36 unit, grounding, hallucination, correlation, attack path & NL query API tests
+└── ai_advisory/                       # Core AI Advisory & Intelligence Package
+    ├── models.py                      # Threat intel, SSVC, narrative, cluster, attack-path, and NL filter models
+    ├── cli.py                         # Standalone advisory CLI
+    ├── threat_intel/
+    │   ├── epss_client.py             # FIRST.org EPSS client with local caching
+    │   ├── cisa_kev_client.py         # CISA KEV catalog client
+    │   └── intel_aggregator.py        # Threat intelligence aggregator
+    ├── prioritization/
+    │   └── matrix.py                  # SSVC decision tree & composite risk formula
+    ├── correlation/
+    │   ├── similarity.py              # Pairwise composite similarity calculator
+    │   ├── clusterer.py               # Deterministic graph clusterer & taxonomy classifier
+    │   ├── prompts.py                 # Isolated prompt templates for cluster advisory
+    │   ├── narrative.py               # Cluster advisory narrative generator
+    │   └── pipeline.py                # End-to-end correlation pipeline
+    ├── attack_path/                   # Milestone 2: Attack Path Chaining & Choke Points
+    │   ├── mitre_mapper.py            # Deterministic MITRE ATT&CK technique & stage mapper
+    │   ├── chain_builder.py           # Multi-hop capability graph builder & choke point selector
+    │   ├── prompts.py                 # Isolated prompt templates for breach narratives
+    │   ├── narrative.py               # Grounded AI breach narrator & SIEM rule generator
+    │   └── pipeline.py                # Attack-path analysis orchestrator
+    ├── nl_query/                      # Milestone 3: Natural Language Query Engine (NL-to-Filter)
+    │   ├── compiler.py                # AI query compiler with 100% deterministic heuristic fallback
+    │   ├── executor.py                # Mathematical in-memory query executor (zero hallucinations)
+    │   ├── prompts.py                 # Schema-constrained system and few-shot compilation prompts
+    │   └── pipeline.py                # End-to-end NL query pipeline orchestrator
+    ├── narrative/
+    │   └── generator.py               # Finding prioritization narrative generator
+    ├── data/                          # Bundled offline threat catalogs & sample findings
+    └── tests/                         # Pytest suite for advisory, correlation, attack paths & NL query
 ```
 
 ---

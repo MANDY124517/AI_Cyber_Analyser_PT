@@ -370,3 +370,4 @@ class AttackChainBuilder:
             key_choke_points=sorted(list(all_choke_points)),
             paths=paths
         )
+
