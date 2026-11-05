@@ -145,9 +145,15 @@ class FindingsPipelineRunner:
                 asset_context=asset_ctx,
                 prioritization=prio_obj
             )
-            analysis.executive_summary = narrative.executive_summary
-            if "Operational risk, potential compliance" in (analysis.impact.business_impact or ""):
+            if hasattr(narrative, "executive_headline") and narrative.executive_headline:
+                analysis.executive_summary = narrative.executive_headline
+            elif hasattr(narrative, "executive_summary") and narrative.executive_summary:
+                analysis.executive_summary = narrative.executive_summary
+
+            if hasattr(narrative, "business_impact") and narrative.business_impact:
                 analysis.impact.business_impact = narrative.business_impact
+            elif hasattr(narrative, "prioritization_justification") and "Operational risk, potential compliance" in (analysis.impact.business_impact or ""):
+                analysis.impact.business_impact = narrative.prioritization_justification
 
         return EnrichedFinding(
             finding=finding,

@@ -625,10 +625,10 @@ function renderFindingsList() {
 
         let miniIntelBadges = '';
         if (item.threat_intel && item.threat_intel.cisa_kev_listed) {
-            miniIntelBadges += `<span class="badge badge-kev" style="font-size: 8px; padding: 1px 3px;">🚨 KEV</span>`;
+            miniIntelBadges += `<span class="badge badge-kev">KEV</span>`;
         }
         if (item.threat_intel && item.threat_intel.epss_score !== null && item.threat_intel.epss_score !== undefined) {
-            miniIntelBadges += `<span class="badge badge-epss" style="font-size: 8px; padding: 1px 3px;">${(item.threat_intel.epss_score * 100).toFixed(0)}% EPSS</span>`;
+            miniIntelBadges += `<span class="badge badge-epss">${(item.threat_intel.epss_score * 100).toFixed(0)}% EPSS</span>`;
         }
 
         card.innerHTML = `
@@ -721,7 +721,7 @@ function renderInspector(item) {
     if (bKev) {
         if (isKev) {
             bKev.style.display = 'inline-flex';
-            bKev.textContent = '🚨 CISA KEV (Active)';
+            bKev.textContent = 'CISA KEV Listed';
         } else {
             bKev.style.display = 'none';
         }
@@ -916,11 +916,11 @@ async function runCorrelation(withNarratives = false) {
     } finally {
         if (btnRunAiCluster) {
             btnRunAiCluster.disabled = false;
-            if (btnRunAiClusterText) btnRunAiClusterText.textContent = '🤖 Cluster with AI Narratives';
+            if (btnRunAiClusterText) btnRunAiClusterText.textContent = 'Cluster with narratives';
         }
         if (btnRunFastCluster) {
             btnRunFastCluster.disabled = false;
-            btnRunFastCluster.textContent = '⚡ Fast Clustering';
+            btnRunFastCluster.textContent = 'Fast clustering';
         }
     }
 }
@@ -941,21 +941,21 @@ function renderCorrelationModal(report) {
 
     report.clusters.forEach(cl => {
         const card = document.createElement('div');
-        card.style.cssText = 'background: rgba(30, 41, 59, 0.7); border: 1px solid var(--border-color); border-radius: 8px; padding: 14px; display: flex; flex-direction: column; gap: 8px; transition: border-color 0.15s;';
-        card.addEventListener('mouseenter', () => card.style.borderColor = 'var(--accent-primary, #38bdf8)');
-        card.addEventListener('mouseleave', () => card.style.borderColor = 'var(--border-color)');
+        card.style.cssText = 'background: var(--surface-raised); border: 1px solid var(--hairline); border-radius: var(--radius-card); padding: 14px; display: flex; flex-direction: column; gap: 8px; transition: border-color 140ms ease-out;';
+        card.addEventListener('mouseenter', () => card.style.borderColor = 'var(--hairline-strong)');
+        card.addEventListener('mouseleave', () => card.style.borderColor = 'var(--hairline)');
 
         const sevBadgeClass = cl.max_severity === 'CRITICAL' ? 'badge-critical' : (cl.max_severity === 'HIGH' ? 'badge-high' : 'badge-medium');
-        const cveTag = cl.cve_id ? `<span class="taxonomy-pill" style="color: #f59e0b; border-color: rgba(245, 158, 11, 0.4);">${escapeHtml(cl.cve_id)}</span>` : '';
-        const compTag = cl.affected_component ? `<span class="taxonomy-pill" style="color: #38bdf8; border-color: rgba(56, 189, 248, 0.4);">${escapeHtml(cl.affected_component)}</span>` : '';
+        const cveTag = cl.cve_id ? `<span class="taxonomy-pill">${escapeHtml(cl.cve_id)}</span>` : '';
+        const compTag = cl.affected_component ? `<span class="taxonomy-pill">${escapeHtml(cl.affected_component)}</span>` : '';
 
         let narrativeHtml = '';
         if (cl.narrative) {
             narrativeHtml = `
-                <div style="background: rgba(16, 185, 129, 0.08); border-left: 3px solid #10b981; padding: 10px; border-radius: 4px; margin-top: 6px;">
-                    <div style="font-size: 11px; font-weight: 700; color: #10b981; margin-bottom: 4px;">UNIFIED REMEDIATION STRATEGY:</div>
-                    <div style="font-size: 12px; color: #e2e8f0; line-height: 1.4;">${escapeHtml(cl.narrative.unified_remediation_strategy)}</div>
-                    <div style="font-size: 11px; color: var(--text-muted); margin-top: 6px;"><strong>Root Cause:</strong> ${escapeHtml(cl.narrative.root_cause_summary)}</div>
+                <div style="background: var(--surface-card); border: 1px solid var(--hairline); padding: 12px; border-radius: var(--radius-control); margin-top: 4px;">
+                    <div style="font-size: 11px; font-weight: 500; color: var(--text-muted); margin-bottom: 4px;">Unified remediation strategy</div>
+                    <div style="font-size: 12.5px; color: var(--text-primary); line-height: 1.5;">${escapeHtml(cl.narrative.unified_remediation_strategy)}</div>
+                    <div style="font-size: 11px; color: var(--text-muted); margin-top: 6px;">Root cause: ${escapeHtml(cl.narrative.root_cause_summary)}</div>
                 </div>
             `;
         }
@@ -969,25 +969,25 @@ function renderCorrelationModal(report) {
         card.innerHTML = `
             <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 8px;">
                 <div>
-                    <span style="font-weight: 700; color: #38bdf8; font-size: 13px; margin-right: 6px;">[${cl.cluster_id}]</span>
-                    <span style="font-weight: 600; color: #f8fafc; font-size: 13px;">${escapeHtml(cl.title)}</span>
+                    <span style="font-family: var(--font-mono); font-size: 12px; color: var(--text-muted); margin-right: 6px;">[${cl.cluster_id}]</span>
+                    <span style="font-weight: 500; color: var(--text-primary); font-size: 13px;">${escapeHtml(cl.title)}</span>
                 </div>
                 <div style="display: flex; gap: 6px; align-items: center;">
-                    <span class="metric-badge ${sevBadgeClass}">${cl.max_severity}</span>
-                    <span class="metric-badge" style="background: rgba(99, 102, 241, 0.2); color: #818cf8; border: 1px solid rgba(99, 102, 241, 0.4);">${cl.root_cause_type.replace(/_/g, ' ')}</span>
+                    <span class="badge ${sevBadgeClass}">${cl.max_severity}</span>
+                    <span class="badge badge-info">${cl.root_cause_type.replace(/_/g, ' ')}</span>
                 </div>
             </div>
             <div style="display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 2px;">
                 ${cveTag}
                 ${compTag}
-                <span style="font-size: 11px; color: var(--text-muted);">${cl.total_findings} finding(s) across ${cl.affected_assets.length} asset(s)</span>
+                <span style="font-size: 11px; color: var(--text-muted); font-family: var(--font-mono);">${cl.total_findings} finding(s) across ${cl.affected_assets.length} asset(s)</span>
             </div>
             <div style="display: flex; flex-wrap: wrap; gap: 4px; margin-top: 2px;">
                 ${assetsChips}
             </div>
             ${narrativeHtml}
-            <div style="display: flex; align-items: center; gap: 6px; margin-top: 6px; padding-top: 6px; border-top: 1px solid rgba(255, 255, 255, 0.05);">
-                <span style="font-size: 10.5px; color: var(--text-muted); font-weight: 600;">Constituent Findings:</span>
+            <div style="display: flex; align-items: center; gap: 6px; margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--hairline);">
+                <span style="font-size: 11px; color: var(--text-muted);">Constituent findings:</span>
                 ${findingButtons}
             </div>
         `;
