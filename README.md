@@ -5,32 +5,23 @@
 
 ---
 
-## 1. Executive Summary & Design Constraint
+## 1. Executive Summary & Problem Statement
 
-### 1.1 The Core Differentiator: Deterministic Ownership, Advisory AI
-The platform's core differentiator — **proving exploitability, prioritization, attack graphs, and verification checks with deterministic evidence** — dictates the fundamental architectural split:
-* **The Deterministic Engine** owns:
-  - Finding normalization and schema validation
-  - Real-world threat intelligence ingestion (FIRST.org EPSS & CISA KEV)
-  - Mathematical risk scoring and CISA SSVC decision-tree categorization
-  - Pairwise similarity calculation and graph connected-components clustering (Milestone 1)
-  - MITRE ATT&CK kill-chain mapping, zone traversal, and deterministic choke-point isolation (Milestone 2)
-  - Structured query evaluation and mathematical in-memory AST filtering (Milestone 3)
-  - Deterministic verification rule matching, port extraction, and authoritative safety rating enforcement (Milestone 4)
-  - Grounding policy evaluation and hallucination detection (13 strict cybersecurity rules)
-* **The AI Layer** sits **strictly on top as an advisory layer**:
-  - Explains root-cause code mechanics to developers
-  - Synthesizes non-technical executive briefs for CISOs and leadership
-  - Narrates why a finding ranks at its priority tier citing proven telemetry
-  - Formulates single-point unified remediation strategies across correlated finding clusters
-  - Crafts multi-hop breach narratives and SIEM hunting rules along validated kill chains
-  - Translates natural language queries into typed AST filter clauses
-  - Tailors baseline verification command templates to target asset telemetry
-  - **Never** fabricates verdicts, alters mathematical scores, weakens safety ratings, or executes unproven actions
+### 1.1 The Industry Problem
+Modern enterprise security operations face an overwhelming volume of alerts. Vulnerability management tools (SAST, DAST, SCA, CSPM, and Cloud SIEMs) generate thousands of disparate alerts that suffer from three systemic failures:
+1. **Context Fragmentation for Developers**: Scanner outputs provide raw dumps without explaining root-cause code mechanics, leading to developer friction, misdiagnosed fixes, and slow remediation cycles.
+2. **Missing Threat Context for Leadership**: Traditional CVSS scores measure theoretical severity in a vacuum, failing to account for whether an exploit is actively weaponized in the wild (CISA KEV) or has high real-world exploitation probability (FIRST.org EPSS).
+3. **The Chatbot Anti-Pattern**: Free-form AI chatbots fail in automated pipelines because their unstructured responses hallucinate facts, invent fake CVEs/ports, cannot be integrated into CI/CD or ticketing pipelines, and are vulnerable to prompt injection (OWASP LLM01:2025).
 
-This separation guarantees **near-zero false positives** (eliminating the 40–70% alert noise typical of uncalibrated scanners) and prevents LLM hallucinations from corrupting enterprise remediation pipelines.
+### 1.2 How CyberTriage AI Solves It
+**CyberTriage AI** bridges this gap by enforcing an architectural split between **deterministic verdict ownership** and **schema-constrained advisory AI**:
+- Ingests raw scanner telemetry and normalizes it into strongly-typed Pydantic v2 schemas.
+- Enriches findings with live real-world threat intelligence (EPSS 30-day exploit probability and CISA KEV active weaponization).
+- Calculates deterministic risk scores and CISA Stakeholder-Specific Vulnerability Categorization (SSVC) priority bands (`P0 - Immediate Action`, `P1 - High Priority Patch`, `P2 - Scheduled Fix`, `P3 - Informational`).
+- Employs an advisory AI layer that produces dual-audience abstractions: an executive brief for leadership, and verified code diffs with remediation playbooks for developers.
+- Defends against hallucinations using a 13-rule deterministic grounding evaluator and IBM Granite Guardian 3 (8B) safety verification.
 
-```
+```text
 ┌─────────────────────────────────────────────────────────────────────────────────────────┐
 │                              DETERMINISTIC VERDICT CORE                                 │
 │  Scanner Telemetry  ─►  EPSS/KEV Intel  ─►  SSVC Matrix  ─►  Graph Cluster (M1)         │
@@ -47,76 +38,104 @@ This separation guarantees **near-zero false positives** (eliminating the 40–7
 
 ---
 
-## 2. Platform Architecture & Subsystems
+## 2. Core Architecture & Pipeline Design
+
+### 2.1 The Architectural Paradigm: Deterministic Ownership, Advisory AI
+The platform's core differentiator — **proving exploitability, prioritization, attack graphs, and verification checks with deterministic evidence** — dictates the fundamental architectural split:
+* **The Deterministic Engine** owns:
+  - Finding normalization and schema validation (`schema/normalizer.py`, `models.py`)
+  - Real-world threat intelligence ingestion (`ai_advisory/threat_intel/`)
+  - Mathematical risk scoring and CISA SSVC decision-tree categorization (`ai_advisory/prioritization/matrix.py`)
+  - Pairwise similarity calculation and graph connected-components clustering (`ai_advisory/correlation/clusterer.py`)
+  - MITRE ATT&CK kill-chain mapping, defense zone traversal, and choke-point isolation (`ai_advisory/attack_path/chain_builder.py`)
+  - Structured query evaluation and mathematical in-memory AST filtering (`ai_advisory/nl_query/executor.py`)
+  - Baseline verification rule matching, port extraction, and authoritative safety rating enforcement (`ai_advisory/next_check/rule_engine.py`)
+  - Grounding policy evaluation and hallucination detection (`grounding/evaluator.py`)
+* **The AI Layer** sits **strictly on top as an advisory layer**:
+  - Explains root-cause code mechanics to developers
+  - Synthesizes non-technical executive briefs for CISOs and leadership
+  - Narrates why a finding ranks at its priority tier citing proven telemetry
+  - Formulates single-point unified remediation strategies across correlated finding clusters
+  - Crafts multi-hop breach narratives and SIEM hunting rules along validated kill chains
+  - Translates natural language queries into typed AST filter clauses
+  - Tailors baseline verification command templates to target asset telemetry
+  - **Never** fabricates verdicts, alters mathematical scores, weakens safety ratings, or executes unproven actions
+
+### 2.2 System Architecture & End-to-End Pipeline Map
 
 ```mermaid
 graph TD
-    subgraph Ingestion ["1. Multi-Source Ingestion & Normalization"]
+    subgraph Ingestion["1. Multi-Source Ingestion & Normalization"]
         RawFindings["Raw Scanner Telemetry<br/>(Trivy, OWASP ZAP, Snyk, CSPM)"]
         Normalizer["SecurityEngineNormalizer<br/>(schema/normalizer.py)"]
         Sanitizer["Secret & PII Masking Filter"]
     end
 
-    subgraph DeterministicCore ["2. Deterministic Intelligence & Prioritization"]
+    subgraph DeterministicCore["2. Deterministic Intelligence & Prioritization"]
         EPSS["FIRST.org EPSS Client<br/>(30-day exploit probability)"]
         KEV["CISA KEV Catalog Client<br/>(Active weaponization flag)"]
         ThreatAggregator["ThreatIntelAggregator<br/>(ai_advisory/threat_intel/)"]
         PrioritizationMatrix["SSVC Decision Tree & Risk Matrix<br/>(ai_advisory/prioritization/matrix.py)"]
     end
 
-    subgraph CorrelationEngine ["3. Milestone 1: Finding Correlation & Deduplication"]
+    subgraph CorrelationEngine["3. Milestone 1: Finding Correlation & Deduplication"]
         SimilarityCalc["Composite Similarity Engine<br/>(CVE + Component + Category + Asset)"]
         GraphClusterer["Graph Connected-Components Clusterer<br/>(ai_advisory/correlation/clusterer.py)"]
         ClusterTaxonomy["Root-Cause Taxonomy Classifier<br/>(Package / Ingress / Codebase / Cloud)"]
     end
 
-    subgraph AttackPathEngine ["4. Milestone 2: Attack-Path Chaining & Choke Points"]
+    subgraph AttackPathEngine["4. Milestone 2: Attack-Path Chaining & Choke Points"]
         MitreMapper["Deterministic MITRE ATT&CK Mapper<br/>(ai_advisory/attack_path/mitre_mapper.py)"]
         ChainBuilder["Graph Traversal & Capability Engine<br/>(ai_advisory/attack_path/chain_builder.py)"]
         ChokePointSelector["Deterministic Choke Point Isolation<br/>(Maximum Downstream Collapse)"]
     end
 
-    subgraph NLQueryEngine ["5. Milestone 3: Natural Language Query Engine"]
+    subgraph NLQueryEngine["5. Milestone 3: Natural Language Query Engine"]
         QueryCompiler["NL-to-Filter AST Compiler<br/>(ai_advisory/nl_query/compiler.py)"]
         QueryExecutor["Deterministic In-Memory Executor<br/>(ai_advisory/nl_query/executor.py)"]
     end
 
-    subgraph NextCheckEngine ["6. Milestone 4: Next-Check Advisory Suggester"]
-        RuleCatalog["OWASP/CIS/NIST Rule Catalog<br/>(ai_advisory/next_check/rule_engine.py)"]
+    subgraph NextCheckEngine["6. Milestone 4: Next-Check Advisory Suggester"]
+        RuleCatalog["OWASP / CIS / NIST Rule Catalog<br/>(ai_advisory/next_check/rule_engine.py)"]
         RuleMatcher["Port & Telemetry Rule Matcher<br/>(extract_port_from_endpoint)"]
         AdvisorEngine["Authoritative Safety Enforcer<br/>(ai_advisory/next_check/advisor.py)"]
     end
 
-    subgraph AdvisoryLayer ["7. Schema-Constrained AI Advisory"]
+    subgraph AdvisoryLayer["7. Schema-Constrained AI Advisory"]
         IsolatedPrompts["Prompt Isolation Boundary<br/>(pipeline/prompts.py)"]
-        LLMBackends["Multi-Model Adapter<br/>(Gemini / OpenAI / Anthropic / Ollama / Offline)"]
+        LLMBackends["Multi-Model Adapter<br/>(Gemini, OpenAI, Anthropic, Ollama, Offline)"]
         JSONRepair["Multi-Stage Self-Healing JSON Parser<br/>(pipeline/json_repair.py)"]
         NarrativeGen["Advisory Narrative Generator<br/>(ai_advisory/narrative/generator.py)"]
         ClusterNarrator["Cluster Advisory Narrator<br/>(ai_advisory/correlation/narrative.py)"]
         PathNarrator["Breach Scenario Narrator<br/>(ai_advisory/attack_path/narrative.py)"]
     end
 
-    subgraph GroundingSafety ["8. Safety, Grounding & Anti-Hallucination"]
+    subgraph GroundingSafety["8. Safety, Grounding & Anti-Hallucination"]
         RuleEngine["13 Grounding Rules Evaluator<br/>(grounding/evaluator.py)"]
         GraniteGuardian["IBM Granite Guardian 3 (8B)<br/>(Dual-Engine Safety & Anti-Jailbreak)"]
     end
 
-    subgraph Interfaces ["9. Presentation & Delivery"]
-        Console["Instrument Operations Console<br/>(static/index.html & styles.css & app.js)"]
-        FastAPI_Server["REST API (/api/findings, /api/correlation, etc.)<br/>(api/server.py)"]
+    subgraph Interfaces["9. Presentation & Delivery"]
+        Console["Instrument Operations Console<br/>(static/index.html, styles.css, app.js)"]
+        FastAPI_Server["REST API Endpoints<br/>(api/server.py)"]
         CLI_Tool["Unified Rich Terminal CLI<br/>(cli.py)"]
-        ReportExports["Batch Export (JSON, Markdown, HTML)"]
+        ReportExports["Batch Export Engine<br/>(JSON, Markdown, HTML)"]
     end
 
-    RawFindings --> Normalizer --> Sanitizer
+    RawFindings --> Normalizer
+    Normalizer --> Sanitizer
     Sanitizer --> ThreatAggregator
     EPSS --> ThreatAggregator
     KEV --> ThreatAggregator
     ThreatAggregator --> PrioritizationMatrix
     PrioritizationMatrix --> SimilarityCalc
-    SimilarityCalc --> GraphClusterer --> ClusterTaxonomy
+    SimilarityCalc --> GraphClusterer
+    GraphClusterer --> ClusterTaxonomy
 
-    PrioritizationMatrix --> MitreMapper --> ChainBuilder --> ChokePointSelector
+    PrioritizationMatrix --> MitreMapper
+    MitreMapper --> ChainBuilder
+    ChainBuilder --> ChokePointSelector
+
     PrioritizationMatrix --> QueryExecutor
     PrioritizationMatrix --> RuleMatcher
 
@@ -126,19 +145,45 @@ graph TD
     RuleMatcher --> AdvisorEngine
 
     IsolatedPrompts --> LLMBackends
-    LLMBackends --> JSONRepair --> NarrativeGen
+    LLMBackends --> JSONRepair
+    JSONRepair --> NarrativeGen
     LLMBackends --> QueryCompiler
     QueryCompiler --> QueryExecutor
 
-    NarrativeGen & ClusterNarrator & PathNarrator & AdvisorEngine --> RuleEngine
+    NarrativeGen --> RuleEngine
+    ClusterNarrator --> RuleEngine
+    PathNarrator --> RuleEngine
+    AdvisorEngine --> RuleEngine
     RuleEngine --> GraniteGuardian
 
-    GraniteGuardian --> Console & FastAPI_Server & CLI_Tool & ReportExports
+    GraniteGuardian --> Console
+    GraniteGuardian --> FastAPI_Server
+    GraniteGuardian --> CLI_Tool
+    GraniteGuardian --> ReportExports
 ```
+
+### 2.3 The 7 Core Intelligence Dimensions + Multi-Milestone Enrichments
+
+Every finding analyzed produces the following structured output contract:
+
+| # | Dimension | Field Name | Description |
+|---|---|---|---|
+| **1** | **Explanation** | `explanation` | Technical description of the flaw, protocol mechanics, and root cause. |
+| **2** | **Impact Analysis** | `impact` | Tripartite breakdown: `technical_impact`, `business_impact`, and `blast_radius`. |
+| **3** | **Evidence Interpretation** | `evidence_interpretation` | Forensic analysis of raw payloads, headers, and logs proving authentic detection. |
+| **4** | **Remediation Plan** | `recommended_remediation` | Phase 1 immediate containment, Phase 2 permanent fix, copy-pasteable code patch, and verification steps. |
+| **5** | **Executive Brief** | `executive_summary` | Crisp, non-technical overview for CISOs and engineering leadership. |
+| **6** | **Developer Guidance** | `developer_oriented_explanation` | In-depth engineering context, parser/memory behavior, and defensive coding rules. |
+| **7** | **Confidence Reasoning** | `confidence_reasoning` | Mathematical confidence score (0.0–1.0) and categorical rating backed by telemetry anchors. |
+| **+** | **Threat Intelligence** | `threat_intel` | Real-world signals: EPSS score, EPSS percentile, CISA KEV status, due dates. |
+| **+** | **Risk Prioritization** | `prioritization` | SSVC decision (`ACT`/`ATTEND`/`TRACK`), composite risk score (0–100), and SLA hours. |
+| **+** | **Root-Cause Cluster** | `cluster` | Milestone 1 root-cause group, deduplicated blast radius, and unified fix. |
+| **+** | **Attack Paths** | `attack_paths` | Milestone 2 kill-chain progression, lateral pivot role, and choke point impact. |
+| **+** | **Next Checks** | `next_checks` | Milestone 4 tailored verification commands, safety tiers, and indicators. |
 
 ---
 
-## 3. Implemented Subsystems in Detail
+## 3. Implemented Subsystems & Milestone Deep-Dive
 
 ### 3.1 Security Grounding & Hallucination Defense (Phase 0 & 1)
 To protect enterprise pipelines from hallucinated vulnerabilities or prompt injection attacks originating from malicious scanner payloads (OWASP LLM01:2025):
@@ -162,9 +207,11 @@ Vulnerability prioritization blends theoretical impact with live exploitation si
 * **CISA KEV Catalog Client (`ai_advisory/threat_intel/cisa_kev_client.py`)**:
   - Confirms active, in-the-wild weaponization and federal due dates.
 * **Mathematical SSVC Decision Tree (`ai_advisory/prioritization/matrix.py`)**:
-  - **Weighted Composite Score (0.0 – 100.0)**:
-    $$\text{Score} = (\text{Impact} \times 0.30) + (\text{Real-World Exploit} \times 0.40) + (\text{Exposure} \times 0.20) + (\text{Asset Criticality} \times 0.10)$$
   - Evaluates CISA SSVC decision bands (`ACT`, `ATTEND`, `TRACK_STAR`, `TRACK`), assigning standardized priority bands (`P0 - Immediate Action`, `P1 - High Priority Patch`, `P2 - Scheduled Fix`, `P3 - Informational`) with explicit remediation SLA hours.
+  - **Weighted Composite Score Formula**:
+
+$$\text{Composite Risk Score} = (\text{Impact} \times 0.30) + (\text{Real-World Exploit} \times 0.40) + (\text{Exposure} \times 0.20) + (\text{Asset Criticality} \times 0.10)$$
+
 * **Schema-Constrained Advisory Narratives (`ai_advisory/narrative/generator.py`)**:
   - Translates the mathematical justification into an executive headline and stakeholder rationale.
 
@@ -172,13 +219,13 @@ Vulnerability prioritization blends theoretical impact with live exploitation si
 Addresses finding overload across large infrastructure fleets:
 * **Pairwise Composite Similarity (`ai_advisory/correlation/similarity.py`)**:
   - Evaluates pairs of findings deterministically:
-    - Shared CVE Identifier $\rightarrow 1.0$ (definitive match)
-    - Shared affected component/library $\rightarrow 0.60$
-    - Shared asset + category $\rightarrow 0.45$
-    - Shared endpoint pattern $\rightarrow 0.30$
+    - Shared CVE Identifier: `→ 1.0` (definitive match)
+    - Shared affected component/library: `→ 0.60`
+    - Shared asset + category: `→ 0.45`
+    - Shared endpoint pattern: `→ 0.30`
   - Distinguishes file paths from package coordinates, preserving full path identity.
 * **Graph Connected-Components Clusterer (`ai_advisory/correlation/clusterer.py`)**:
-  - Builds an adjacency graph where similarity exceeds the threshold ($\ge 0.60$) and extracts connected components.
+  - Builds an adjacency graph where similarity exceeds the threshold (`≥ 0.60`) and extracts connected components.
   - Employs zero non-deterministic clustering; identical input datasets always yield identical cluster topologies.
   - Employs deterministic frequency tie-breakers (`-count, str(item)`) ensuring order-invariant representative selection.
   - Automatically classifies root-cause taxonomy:
@@ -191,8 +238,8 @@ Addresses finding overload across large infrastructure fleets:
   - Calculates fleet-wide deduplicated blast radius and explains the underlying shared mechanism.
   - Multi-provider support (Gemini, OpenAI, Anthropic, Ollama, and offline heuristic) with semaphore-bounded async concurrency.
 * **Noise Reduction Telemetry**:
-  - Calculates exact alert noise reduction percentage:
-    $$\text{Noise Reduction} = \frac{\text{Total Raw Alerts} - \text{Total Clusters}}{\text{Total Raw Alerts}} \times 100\%$$
+
+$$\text{Alert Noise Reduction (\%)} = \frac{\text{Total Raw Alerts} - \text{Total Correlated Clusters}}{\text{Total Raw Alerts}} \times 100$$
 
 ### 3.4 Attack-Path Chaining & Lateral Movement Engine (Milestone 2)
 Synthesizes isolated vulnerabilities into realistic, multi-hop adversary attack graphs:
@@ -219,7 +266,7 @@ Allows security analysts and engineers to query their finding inventory using pl
   - Translates freeform queries into strongly-typed `StructuredFilterQuery` Abstract Syntax Trees (AST).
   - Multi-provider support (Gemini, OpenAI, Anthropic, Ollama, Offline) with robust regex-based heuristic fallback.
   - Validates field schemas, operators (`EQ`, `NEQ`, `GT`, `GTE`, `LT`, `LTE`, `IN`, `NOT_IN`, `CONTAINS`, `BETWEEN`), and sorts.
-  - Strict vs. inclusive numerical operator alignment (`>` / "above" $\rightarrow$ `GT`, "at least" $\rightarrow$ `GTE`).
+  - Strict vs. inclusive numerical operator alignment (`>` / "above" `→ GT`, "at least" `→ GTE`).
   - Handles negated KEV expressions (`cisa_kev_listed EQ False`) and multi-category `IN` matching.
   - Explicitly detects unsupported mixed-logic queries and returns zero-result explanations rather than broadening filters.
 * **Deterministic In-Memory Query Executor (`ai_advisory/nl_query/executor.py`)**:
@@ -261,34 +308,13 @@ Designed following the **Graphite / Night Station** instrument-grade console pri
 
 ---
 
-## 4. The 7 Core Dimensions + Advisory Enrichments
+## 4. Quick Start & Execution
 
-Every finding analyzed produces the following structured output contract:
-
-| # | Dimension | Field Name | Description |
-|---|---|---|---|
-| **1** | **Explanation** | `explanation` | Technical description of the flaw, protocol mechanics, and root cause. |
-| **2** | **Impact Analysis** | `impact` | Tripartite breakdown: `technical_impact`, `business_impact`, and `blast_radius`. |
-| **3** | **Evidence Interpretation** | `evidence_interpretation` | Forensic analysis of raw payloads, headers, and logs proving authentic detection. |
-| **4** | **Remediation Plan** | `recommended_remediation` | Phase 1 immediate containment, Phase 2 permanent fix, copy-pasteable code patch, and verification steps. |
-| **5** | **Executive Brief** | `executive_summary` | Crisp, non-technical overview for CISOs and engineering leadership. |
-| **6** | **Developer Guidance** | `developer_oriented_explanation` | In-depth engineering context, parser/memory behavior, and defensive coding rules. |
-| **7** | **Confidence Reasoning** | `confidence_reasoning` | Mathematical confidence score (0.0–1.0) and categorical rating backed by telemetry anchors. |
-| **+** | **Threat Intelligence** | `threat_intel` | Real-world signals: EPSS score, EPSS percentile, CISA KEV status, due dates. |
-| **+** | **Risk Prioritization** | `prioritization` | SSVC decision (`ACT`/`ATTEND`/`TRACK`), composite risk score (0–100), and SLA hours. |
-| **+** | **Root-Cause Cluster** | `cluster` | Milestone 1 root-cause group, deduplicated blast radius, and unified fix. |
-| **+** | **Attack Paths** | `attack_paths` | Milestone 2 kill-chain progression, lateral pivot role, and choke point impact. |
-| **+** | **Next Checks** | `next_checks` | Milestone 4 tailored verification commands, safety tiers, and indicators. |
-
----
-
-## 5. Quick Start & Execution
-
-### 5.1 Prerequisites
+### 4.1 Prerequisites
 * Python 3.10+ (Tested through Python 3.14 on Windows, Linux, and macOS)
 * Optional: Local [Ollama](https://ollama.com/) instance with `qwen2.5:7b` and `ibm/granite3-guardian:8b` (The platform includes 100% offline heuristic fallback if Ollama or API keys are not configured).
 
-### 5.2 Environment Setup
+### 4.2 Environment Setup
 ```bash
 # Clone the repository
 git clone <repo-url>
@@ -305,7 +331,7 @@ source venv/bin/activate
 pip install -r requirements.txt
 ```
 
-### 5.3 Configure Optional LLM Providers
+### 4.3 Configure Optional LLM Providers
 Set any of the following environment variables if you wish to use live cloud LLMs:
 ```bash
 # Provider selection: gemini, openai, anthropic, ollama, offline
@@ -328,7 +354,7 @@ export OLLAMA_HOST=http://127.0.0.1:11434
 export LLM_PROVIDER=offline
 ```
 
-### 5.4 Launch the Web Console
+### 4.4 Launch the Web Console
 ```bash
 # Run the FastAPI server
 python -m uvicorn api.server:app --host 127.0.0.1 --port 8000 --reload
@@ -343,7 +369,7 @@ Open **`http://127.0.0.1:8000`** in your browser:
 
 ---
 
-## 6. Command Line Interface (CLI) Guide
+## 5. Command Line Interface (CLI) Guide
 
 The unified CLI provides comprehensive terminal control over all platform subsystems:
 
@@ -388,6 +414,83 @@ python cli.py benchmark --model "qwen2.5:7b" --suite all
 
 ---
 
+## 6. How to Develop & Scale This for Production
+
+To transition this standalone platform into an enterprise-grade, multi-tenant distributed service, follow this production scaling blueprint:
+
+```mermaid
+graph LR
+    subgraph Sources["1. Security Tool Ingestion"]
+        Snyk["Snyk / Dependabot"]
+        Wiz["Wiz / Prisma Cloud"]
+        Burp["Burp / ZAP DAST"]
+        SIEM["Splunk / Sentinel"]
+    end
+
+    subgraph Streaming["2. Event Streaming Bus"]
+        Kafka["Kafka / Cloud PubSub<br/>(Finding Ingestion Topic)"]
+    end
+
+    subgraph CoreCluster["3. Production AI Core"]
+        FastAPI_Cluster["FastAPI Microservice Cluster<br/>(Gunicorn + Uvicorn Workers)"]
+        RedisCache["Redis Cache<br/>(Deduplication & Prompt Cache)"]
+        RAG["Enterprise Context RAG<br/>(Repo Codebase & CMDB Assets)"]
+        LLMGateway["LiteLLM / vLLM Gateway<br/>(Load Balancing & Fallbacks)"]
+    end
+
+    subgraph Destinations["4. Actionable Enterprise Integrations"]
+        Jira["Jira / ServiceNow Tickets<br/>(Auto-prioritized & Patched)"]
+        GitHub["GitHub / GitLab Actions<br/>(Auto-Generated PR Patches)"]
+        SOAR["SOAR Playbooks<br/>(Automated Containment)"]
+    end
+
+    Snyk --> Kafka
+    Wiz --> Kafka
+    Burp --> Kafka
+    SIEM --> Kafka
+
+    Kafka --> FastAPI_Cluster
+
+    FastAPI_Cluster --> RedisCache
+    RedisCache --> FastAPI_Cluster
+
+    FastAPI_Cluster --> RAG
+    RAG --> FastAPI_Cluster
+
+    FastAPI_Cluster --> LLMGateway
+
+    FastAPI_Cluster --> Jira
+    FastAPI_Cluster --> GitHub
+    FastAPI_Cluster --> SOAR
+```
+
+### Phase 1: Ingestion Pipelines & Event Streaming
+- **Webhook & Event Connectors**: Build event-driven ingestion webhooks for scanners (Wiz, Prisma Cloud, Snyk, Checkmarx, CrowdStrike, AWS Security Hub).
+- **Message Bus (Kafka / Cloud PubSub)**: Decouple finding ingestion from LLM processing with a durable message queue to handle traffic spikes during enterprise scans.
+- **Finding Normalization Engine**: Map disparate scanner payloads (SARIF, CycloneDX, ASFF) into the unified `SecurityFinding` schema.
+
+### Phase 2: Enterprise Context & Codebase RAG
+- **Codebase Indexing**: Connect to enterprise Git repositories (GitHub/GitLab API) to locate the exact source file and function referenced in findings, enabling the LLM to generate 100% syntactically valid code patches matching repository conventions.
+- **Asset CMDB / Ownership Mapping**: Query internal service catalogs (e.g. Backstage, ServiceNow CMDB) to automatically assign the ticket to the correct service owner and team.
+- **SLA & Policy Enforcement**: Ingest corporate security SLAs to dynamically calculate remediation deadlines based on `suggested_priority`.
+
+### Phase 3: High-Throughput LLM Gateway, Safety & Semantic Caching
+- **Constrained Decoding / Structured Output**: Enforce JSON schema validation at the token generation layer (via OpenAI JSON Mode, Gemini Structured Outputs, or `outlines` / `instructor`).
+- **Prompt & Response Caching**: Use Redis-backed semantic caching for identical package CVEs or common patterns to reduce LLM API costs by 60–80%.
+- **Zero-Data-Retention & PII Scrubbing**: Run an inline PII/secret sanitizer (e.g. Microsoft Presidio) before forwarding finding evidence to external LLMs, or deploy private, self-hosted open-weights models (e.g. Llama 3 70B, DeepSeek-Coder, Mistral Large) on private clusters using `vLLM` or `TGI`.
+
+### Phase 4: Bi-Directional Enterprise Workflow Integrations
+- **Automated Pull Request (PR) Generator**: Use GitHub/GitLab App integrations to automatically create a branch and open a draft PR with the generated code patch (`code_sample_patch`).
+- **Jira / ServiceNow Bi-Directional Sync**: Populate Jira issue descriptions with the `executive_summary`, add developer tasks with `developer_oriented_explanation`, and set ticket priority to `suggested_priority`.
+- **SOAR Automated Containment**: Expose webhooks for SOAR platforms (Palo Alto XSOAR, Splunk SOAR, Tines) to execute `immediate_mitigation` steps (e.g., auto-deploying AWS WAF rules).
+
+### Phase 5: Production Observability, Continuous Eval Benchmarking & Posture Drift
+- **LLM Tracing & Telemetry**: Integrate OpenTelemetry and LangSmith/Langfuse to track latency, token usage, and cost per finding.
+- **Automated Evaluation Suite**: Run daily continuous integration evaluations against the 15 benchmark findings to measure prompt regression, schema adherence, and patch accuracy across model updates.
+- **Posture Drift Analytics**: Measure finding reduction over time, mean-time-to-remediate (MTTR), and alert noise suppression efficacy across release cycles.
+
+---
+
 ## 7. REST API Reference
 
 The platform exposes an OpenAPI-compliant REST API (`http://127.0.0.1:8000/docs`):
@@ -414,7 +517,7 @@ The platform exposes an OpenAPI-compliant REST API (`http://127.0.0.1:8000/docs`
 ### Milestone 2: Attack Paths & Choke Points
 | Method | Endpoint | Description |
 |---|---|---|
-| `POST` | `/api/attack-paths/generate` | Discover multi-hop attack paths, evaluate lateral movement, and compute choke points (`narrative=true\|false`). |
+| `POST` | `/api/attack-paths/generate` | Discover multi-hop attack paths, evaluate lateral movement, and compute choke points (`narrative=true|false`). |
 | `GET` | `/api/attack-paths` | Retrieve the latest attack-path analysis report and critical paths. |
 | `GET` | `/api/attack-paths/{path_id}` | Retrieve full details, hop sequence, choke point rationale, and AI breach narrative for a specific path. |
 
@@ -429,8 +532,8 @@ The platform exposes an OpenAPI-compliant REST API (`http://127.0.0.1:8000/docs`
 | Method | Endpoint | Description |
 |---|---|---|
 | `GET` | `/api/next-checks/rules` | Retrieve complete baseline security verification rules catalog. |
-| `POST` | `/api/next-checks/plan/{finding_id}` | Generate prioritized next-check verification plan for a specific finding (`use_ai=true\|false`). |
-| `POST` | `/api/next-checks/batch` | Generate global verification playbook across all findings (`safe_only=true\|false`). |
+| `POST` | `/api/next-checks/plan/{finding_id}` | Generate prioritized next-check verification plan for a specific finding (`use_ai=true|false`). |
+| `POST` | `/api/next-checks/batch` | Generate global verification playbook across all findings (`safe_only=true|false`). |
 
 ### Reports & Export
 | Method | Endpoint | Description |
@@ -442,7 +545,7 @@ The platform exposes an OpenAPI-compliant REST API (`http://127.0.0.1:8000/docs`
 
 ---
 
-## 8. Verification & Automated Test Suite
+## 8. Automated Verification & Test Suite
 
 The platform maintains an automated test suite with **100% pass rate (76 / 76 tests passing)**:
 
