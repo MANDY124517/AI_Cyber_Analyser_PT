@@ -304,3 +304,15 @@ class NLQueryResult(BaseModel):
     matched_finding_ids: List[str] = Field(default_factory=list, description="IDs of matching findings")
     matched_findings: List[Dict[str, Any]] = Field(default_factory=list, description="Serialized matching finding records")
     execution_time_ms: float = Field(0.0, description="Query execution latency in milliseconds")
+
+
+# ==============================================================================
+# Milestone 4: Next-Check Advisory Scanner Suggester Models
+# ==============================================================================
+from ai_advisory.next_check.models import (
+    NextCheckType,
+    SafetyRating,
+    NextCheckSuggestion,
+    FindingNextCheckPlan,
+    BatchNextCheckReport
+)

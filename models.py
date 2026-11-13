@@ -296,5 +296,10 @@ from ai_advisory.models import (
     FilterClause,
     StructuredFilterQuery,
     NLQueryResult,
+    NextCheckType,
+    SafetyRating,
+    NextCheckSuggestion,
+    FindingNextCheckPlan,
+    BatchNextCheckReport,
 )
 

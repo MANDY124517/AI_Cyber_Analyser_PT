@@ -175,6 +175,30 @@ const btnOpenQueryGuide = document.getElementById('btn-open-query-guide');
 const btnCloseQueryGuide = document.getElementById('btn-close-query-guide');
 const sampleQueryBtns = document.querySelectorAll('.sample-query-btn');
 
+// Milestone 4: Next-Check Advisory Scanner Elements
+const nextChecksModal = document.getElementById('next-checks-modal');
+const btnOpenNextChecks = document.getElementById('btn-open-next-checks');
+const btnCloseNextChecks = document.getElementById('btn-close-next-checks');
+const btnRunBatchNc = document.getElementById('btn-run-batch-nc');
+const btnRunBatchNcText = document.getElementById('btn-run-batch-nc-text');
+const btnNcFilterAll = document.getElementById('btn-nc-filter-all');
+const btnNcFilterSafe = document.getElementById('btn-nc-filter-safe');
+const ncStatTotal = document.getElementById('nc-stat-total');
+const ncStatSafe = document.getElementById('nc-stat-safe');
+const ncStatIntrusive = document.getElementById('nc-stat-intrusive');
+const nextChecksContainer = document.getElementById('next-checks-container');
+
+// Inspector Next Checks Tab Elements
+const inspNcSafeBadge = document.getElementById('insp-nc-safe-badge');
+const inspNcLowBadge = document.getElementById('insp-nc-low-badge');
+const inspNcIntrusiveBadge = document.getElementById('insp-nc-intrusive-badge');
+const inspNcRationale = document.getElementById('insp-nc-rationale');
+const inspNextChecksList = document.getElementById('insp-next-checks-list');
+
+let cachedBatchNextChecksReport = null;
+let cachedFindingNextCheckPlans = {};
+let currentNextChecksSafeFilter = false;
+
 // Tabs
 const tabNavBtns = document.querySelectorAll('.tab-nav-btn');
 const tabContentPanels = document.querySelectorAll('.tab-content-panel');
@@ -498,6 +522,32 @@ function setupEventListeners() {
         btnRunAiPaths.addEventListener('click', () => runAttackPaths(true));
     }
 
+    // Milestone 4: Next-Check Verification Modal Events
+    if (btnOpenNextChecks) {
+        btnOpenNextChecks.addEventListener('click', () => {
+            openModal(nextChecksModal);
+            fetchBatchNextChecks(currentNextChecksSafeFilter);
+        });
+    }
+    if (btnCloseNextChecks) {
+        btnCloseNextChecks.addEventListener('click', () => closeModal(nextChecksModal));
+    }
+    if (btnRunBatchNc) {
+        btnRunBatchNc.addEventListener('click', () => fetchBatchNextChecks(currentNextChecksSafeFilter));
+    }
+    if (btnNcFilterAll) {
+        btnNcFilterAll.addEventListener('click', () => {
+            currentNextChecksSafeFilter = false;
+            fetchBatchNextChecks(false);
+        });
+    }
+    if (btnNcFilterSafe) {
+        btnNcFilterSafe.addEventListener('click', () => {
+            currentNextChecksSafeFilter = true;
+            fetchBatchNextChecks(true);
+        });
+    }
+
     // Milestone 3: NL-to-Filter Query Events
     if (nlQueryInput) {
         nlQueryInput.addEventListener('keydown', (e) => {
@@ -564,7 +614,7 @@ function closeModal(modal) {
 }
 
 function closeAllModals() {
-    [importModal, sandboxModal, exportModal, logsModal, tosModal, privacyModal, correlationModal, attackPathsModal, queryGuideModal].forEach(m => {
+    [importModal, sandboxModal, exportModal, logsModal, tosModal, privacyModal, correlationModal, attackPathsModal, queryGuideModal, nextChecksModal].forEach(m => {
         if (m) m.style.display = 'none';
     });
 }
@@ -975,6 +1025,9 @@ function renderInspector(item) {
 
     // Populate Milestone 2 Attack Path tab
     updateFindingAttackPathTab(f.id);
+
+    // Populate Milestone 4 Next-Checks tab
+    updateFindingNextChecksTab(f.id);
 }
 
 function formatText(str) {
@@ -1416,6 +1469,192 @@ async function updateFindingAttackPathTab(findingId) {
         item.appendChild(viewBtn);
 
         inspPathsList.appendChild(item);
+    });
+}
+
+// ============================================================================
+// Phase 6 / Milestone 4: Next-Check Advisory Scanner Suggester UI Logic
+// ============================================================================
+async function updateFindingNextChecksTab(findingId) {
+    if (!inspNextChecksList) return;
+
+    let plan = cachedFindingNextCheckPlans[findingId];
+    if (!plan) {
+        try {
+            inspNextChecksList.innerHTML = '<p style="color: var(--text-muted); font-size: 11.5px;">Formulating tailored verification checks...</p>';
+            const resp = await fetch(`/api/next-checks/plan/${findingId}?use_ai=false`, { method: 'POST' });
+            if (resp.ok) {
+                plan = await resp.json();
+                cachedFindingNextCheckPlans[findingId] = plan;
+            }
+        } catch (e) {
+            console.error('Failed to load next-check plan:', e);
+        }
+    }
+
+    if (!plan || !plan.suggestions || plan.suggestions.length === 0) {
+        if (inspNcSafeBadge) inspNcSafeBadge.textContent = '0 Safe';
+        if (inspNcLowBadge) inspNcLowBadge.textContent = '0 Low-impact';
+        if (inspNcIntrusiveBadge) inspNcIntrusiveBadge.textContent = '0 Auth req';
+        if (inspNcRationale) inspNcRationale.textContent = 'No specific verification checks match this finding telemetry.';
+        inspNextChecksList.innerHTML = '<p style="color: var(--text-muted); font-size: 11.5px;">No active verification suggestions.</p>';
+        return;
+    }
+
+    if (inspNcSafeBadge) inspNcSafeBadge.textContent = `${plan.safe_checks_count} Safe`;
+    if (inspNcLowBadge) inspNcLowBadge.textContent = `${plan.low_impact_count} Low-impact`;
+    if (inspNcIntrusiveBadge) inspNcIntrusiveBadge.textContent = `${plan.intrusive_checks_count} Auth req`;
+    if (inspNcRationale) inspNcRationale.textContent = plan.executive_rationale;
+
+    inspNextChecksList.innerHTML = '';
+    plan.suggestions.forEach(s => {
+        const card = createNextCheckCard(s);
+        inspNextChecksList.appendChild(card);
+    });
+}
+
+function createNextCheckCard(s) {
+    const card = document.createElement('div');
+    card.className = 'nc-card';
+
+    let safetyClass = 'nc-badge-safe';
+    let safetyLabel = 'SAFE (READ-ONLY)';
+    if (s.safety_rating === 'LOW_IMPACT_PROBE') {
+        safetyClass = 'nc-badge-low';
+        safetyLabel = 'LOW IMPACT PROBE';
+    } else if (s.safety_rating === 'POTENTIALLY_INTRUSIVE') {
+        safetyClass = 'nc-badge-intrusive';
+        safetyLabel = 'POTENTIALLY INTRUSIVE';
+    }
+
+    const authBadge = s.authorization_required
+        ? '<span class="nc-badge nc-badge-auth">AUTH REQUIRED</span>'
+        : '<span class="nc-badge nc-badge-safe">NO AUTH REQ</span>';
+
+    const mitreTag = s.mitre_technique_id
+        ? `<span class="nc-badge nc-badge-type">${s.mitre_technique_id}</span>`
+        : '';
+
+    card.innerHTML = `
+        <div class="nc-card-header">
+            <div class="nc-title-block">
+                <span class="nc-check-id">${s.check_id} &bull; ${s.recommended_tool}</span>
+                <span class="nc-check-title">${s.title}</span>
+            </div>
+            <div class="nc-badges-row">
+                <span class="nc-badge ${safetyClass}">${safetyLabel}</span>
+                ${authBadge}
+                <span class="nc-badge nc-badge-type">${s.test_type}</span>
+                ${mitreTag}
+            </div>
+        </div>
+        <div class="nc-rationale-text">${formatText(s.rationale)}</div>
+        <div class="nc-command-container">
+            <code class="nc-command-text">${escapeHtml(s.command_template)}</code>
+            <button class="nc-copy-btn" title="Copy command to clipboard">
+                <span class="icon"><svg viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg></span>
+                <span>Copy</span>
+            </button>
+        </div>
+        <div class="nc-indicators-grid">
+            <div class="nc-indicator-box nc-indicator-pos">
+                <span class="nc-indicator-label">EXPECTED POSITIVE SIGNAL (CONFIRMS RISK):</span>
+                <span>${formatText(s.expected_positive_indicator)}</span>
+            </div>
+            <div class="nc-indicator-box nc-indicator-neg">
+                <span class="nc-indicator-label">EXPECTED NEGATIVE SIGNAL (DEFENSE WORKING):</span>
+                <span>${formatText(s.expected_negative_indicator)}</span>
+            </div>
+        </div>
+    `;
+
+    const copyBtn = card.querySelector('.nc-copy-btn');
+    if (copyBtn) {
+        copyBtn.addEventListener('click', () => {
+            navigator.clipboard.writeText(s.command_template);
+            const btnSpan = copyBtn.querySelector('span:last-child');
+            if (btnSpan) {
+                const oldText = btnSpan.textContent;
+                btnSpan.textContent = 'Copied!';
+                setTimeout(() => { btnSpan.textContent = oldText; }, 1500);
+            }
+        });
+    }
+
+    return card;
+}
+
+function escapeHtml(text) {
+    if (!text) return '';
+    return String(text)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#039;');
+}
+
+async function fetchBatchNextChecks(safeOnly = false) {
+    if (!nextChecksContainer) return;
+    nextChecksContainer.innerHTML = '<p style="color: var(--text-muted); font-size: 12px;">Compiling global verification playbook across all findings...</p>';
+    if (btnRunBatchNcText) btnRunBatchNcText.textContent = 'Compiling...';
+
+    try {
+        const resp = await fetch(`/api/next-checks/batch?safe_only=${safeOnly}`, { method: 'POST' });
+        if (!resp.ok) throw new Error('Batch verification planning failed');
+        const report = await resp.json();
+        cachedBatchNextChecksReport = report;
+
+        if (ncStatTotal) ncStatTotal.textContent = report.total_checks_generated;
+        if (ncStatSafe) ncStatSafe.textContent = report.safe_read_only_count;
+        if (ncStatIntrusive) ncStatIntrusive.textContent = report.intrusive_count;
+
+        renderNextChecksModal(report);
+    } catch (e) {
+        console.error(e);
+        nextChecksContainer.innerHTML = `<p style="color: var(--status-critical-text); font-size: 12px;">Failed to compile next-check playbooks: ${e.message}</p>`;
+    } finally {
+        if (btnRunBatchNcText) btnRunBatchNcText.textContent = 'Refresh playbooks';
+    }
+}
+
+function renderNextChecksModal(report) {
+    if (!nextChecksContainer) return;
+    nextChecksContainer.innerHTML = '';
+
+    if (!report || !report.plans || report.plans.length === 0) {
+        nextChecksContainer.innerHTML = '<p style="color: var(--text-muted); font-size: 12px;">No active verification playbooks generated.</p>';
+        return;
+    }
+
+    report.plans.forEach(p => {
+        if (p.suggestions.length === 0) return;
+
+        const groupEl = document.createElement('div');
+        groupEl.style.cssText = 'background: var(--surface-card); border: 1px solid var(--hairline); border-radius: var(--radius-card); padding: 16px; display: flex; flex-direction: column; gap: 12px;';
+
+        groupEl.innerHTML = `
+            <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--hairline); padding-bottom: 8px;">
+                <div>
+                    <span style="font-family: var(--font-mono); font-size: 11px; font-weight: 600; color: var(--accent);">${p.finding_id}</span>
+                    <span style="font-weight: 500; font-size: 13px; color: var(--text-primary); margin-left: 8px;">${p.finding_title}</span>
+                </div>
+                <div style="display: flex; gap: 6px;">
+                    <span class="badge badge-${p.finding_severity.toLowerCase()}">${p.finding_severity}</span>
+                    <span style="font-family: var(--font-mono); font-size: 11px; color: var(--text-muted);">${p.asset}</span>
+                </div>
+            </div>
+            <div style="font-size: 11.5px; color: var(--text-secondary); line-height: 1.4;">${formatText(p.executive_rationale)}</div>
+            <div class="checks-list" style="display: flex; flex-direction: column; gap: 8px;"></div>
+        `;
+
+        const checksList = groupEl.querySelector('.checks-list');
+        p.suggestions.forEach(s => {
+            const card = createNextCheckCard(s);
+            checksList.appendChild(card);
+        });
+
+        nextChecksContainer.appendChild(groupEl);
     });
 }
 

@@ -28,6 +28,7 @@ from benchmark.reporter import BenchmarkReporter
 from ai_advisory.correlation import CorrelationPipeline
 from ai_advisory.attack_path import AttackPathPipeline
 from ai_advisory.nl_query import NLQueryPipeline
+from ai_advisory.next_check import NextCheckPipeline
 
 console = Console(force_terminal=True, highlight=False)
 
@@ -40,6 +41,14 @@ def get_severity_style(sev: str) -> str:
     elif s == "MEDIUM":
         return "bold yellow"
     return "bold blue"
+
+def get_safety_style(rating: str) -> str:
+    r = rating.upper()
+    if r == "SAFE_READ_ONLY":
+        return "bold green"
+    elif r == "LOW_IMPACT_PROBE":
+        return "bold yellow"
+    return "bold red"
 
 def cmd_list(args):
     """List all findings in the dataset."""
@@ -480,6 +489,107 @@ def cmd_query(args):
         console.print(f"\n[bold green]Exported query result to:[/] [cyan]{args.export}[/]")
 
 
+def cmd_next_checks(args):
+    """Generate advisory next-check verification playbooks for security findings."""
+    runner = FindingsPipelineRunner(data_path=args.data)
+    findings = runner.load_findings()
+    pipeline = NextCheckPipeline(provider=args.provider)
+
+    if args.id:
+        target = next((f for f in findings if f.id.upper() == args.id.upper()), None)
+        if not target:
+            console.print(f"[bold red]Error:[/] Finding ID '{args.id}' not found in dataset.")
+            sys.exit(1)
+
+        plan = pipeline.plan_for_finding_sync(target)
+        if args.safe_only:
+            plan.suggestions = [s for s in plan.suggestions if s.safety_rating == "SAFE_READ_ONLY"]
+            plan.total_checks = len(plan.suggestions)
+
+        console.print(f"\n[bold cyan]🔬 Next-Check Advisory Playbook for[/] [bold white]{target.id} ({target.title})[/]")
+        console.print(Panel(
+            f"[bold white]Executive Rationale:[/] {plan.executive_rationale}\n"
+            f"[dim]Asset:[/] [green]{plan.asset}[/] | [dim]Severity:[/] [{get_severity_style(plan.finding_severity)}]{plan.finding_severity}[/] | "
+            f"[dim]Checks:[/] [white]{plan.total_checks}[/] ([green]{plan.safe_checks_count} Safe[/], [yellow]{plan.low_impact_count} Low-Impact[/], [red]{plan.intrusive_checks_count} Auth-Required[/])",
+            title=f"📋 Verification Strategy - {plan.finding_id}",
+            border_style="cyan"
+        ))
+
+        if plan.suggestions:
+            table = Table(title=f"Recommended Verification Checks ({len(plan.suggestions)})", show_lines=True)
+            table.add_column("Check ID", style="bold cyan", width=14)
+            table.add_column("Test Title", style="white", min_width=25)
+            table.add_column("Type", style="magenta", width=22)
+            table.add_column("Safety Tier", justify="center", width=16)
+            table.add_column("Auth", justify="center", width=6)
+            table.add_column("Command Template", style="bold yellow", min_width=35)
+
+            for s in plan.suggestions:
+                auth_str = "[bold red]YES[/]" if s.authorization_required else "[green]NO[/]"
+                table.add_row(
+                    s.check_id,
+                    s.title,
+                    s.test_type,
+                    f"[{get_safety_style(s.safety_rating)}]{s.safety_rating}[/]",
+                    auth_str,
+                    s.command_template
+                )
+            console.print(table)
+        else:
+            console.print("[dim yellow]No verification checks match the criteria.[/]")
+
+        if args.export:
+            with open(args.export, "w", encoding="utf-8") as f:
+                f.write(plan.model_dump_json(indent=2))
+            console.print(f"\n[bold green]Exported next-check plan to:[/] [cyan]{args.export}[/]")
+
+    elif args.all:
+        report = pipeline.plan_batch_sync(findings)
+        if args.safe_only:
+            for p in report.plans:
+                p.suggestions = [s for s in p.suggestions if s.safety_rating == "SAFE_READ_ONLY"]
+                p.total_checks = len(p.suggestions)
+            report.total_checks_generated = sum(p.total_checks for p in report.plans)
+
+        console.print(f"\n[bold cyan]🔬 Global Next-Check Verification Playbook ({len(findings)} Findings Evaluated)[/]")
+        summary_panel = (
+            f"[bold white]Total Verification Checks Generated:[/] [cyan]{report.total_checks_generated}[/]\n"
+            f"[bold green]Safe Read-Only Checks:[/] {report.safe_read_only_count}\n"
+            f"[bold yellow]Low-Impact Probes:[/] {report.low_impact_count}\n"
+            f"[bold red]Intrusive Checks (Human Sign-off Mandatory):[/] {report.intrusive_count}"
+        )
+        console.print(Panel(summary_panel, title="📊 Global Verification Metrics", border_style="cyan"))
+
+        table = Table(title="Finding Verification Summary", show_lines=True)
+        table.add_column("Finding ID", style="bold cyan", width=10)
+        table.add_column("Severity", justify="center", width=12)
+        table.add_column("Asset", style="green", width=22)
+        table.add_column("Total", justify="center", width=8)
+        table.add_column("Safe", justify="center", width=8)
+        table.add_column("Intrusive", justify="center", width=10)
+        table.add_column("Top Recommended Check", style="white", min_width=30)
+
+        for p in report.plans:
+            top_check = p.suggestions[0].title if p.suggestions else "N/A"
+            table.add_row(
+                p.finding_id,
+                f"[{get_severity_style(p.finding_severity)}]{p.finding_severity}[/]",
+                p.asset,
+                str(p.total_checks),
+                f"[green]{p.safe_checks_count}[/]",
+                f"[red]{p.intrusive_checks_count}[/]",
+                top_check
+            )
+        console.print(table)
+
+        if args.export:
+            with open(args.export, "w", encoding="utf-8") as f:
+                f.write(report.model_dump_json(indent=2))
+            console.print(f"\n[bold green]Exported batch next-check report to:[/] [cyan]{args.export}[/]")
+    else:
+        console.print("[bold yellow]Please specify either --id <FINDING_ID> or --all to generate verification playbooks.[/]")
+
+
 def main():
     parser = argparse.ArgumentParser(description="Cybersecurity AI Findings Analysis & Benchmark CLI")
     parser.add_argument("--data", default="data/findings.json", help="Path to findings dataset JSON")
@@ -543,6 +653,14 @@ def main():
     p_query.add_argument("query", help="Natural language query string (e.g. 'Show critical findings in prod with EPSS > 40%%')")
     p_query.add_argument("--export", default=None, help="Export query result JSON to path")
     p_query.set_defaults(func=cmd_query)
+
+    # next-checks
+    p_nc = subparsers.add_parser("next-checks", help="Generate advisory scanner next-check verification playbooks")
+    p_nc.add_argument("--id", default=None, help="Finding ID (e.g. SEC-001)")
+    p_nc.add_argument("--all", action="store_true", help="Generate global verification playbook for all findings")
+    p_nc.add_argument("--safe-only", action="store_true", help="Filter suggestions to only SAFE_READ_ONLY checks")
+    p_nc.add_argument("--export", default=None, help="Export next-check plan JSON to path")
+    p_nc.set_defaults(func=cmd_next_checks)
 
     args = parser.parse_args()
     args.func(args)

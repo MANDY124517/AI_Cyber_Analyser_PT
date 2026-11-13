@@ -59,9 +59,9 @@ Phase 2: Live Threat Intel & Risk Prioritization          [COMPLETED]
 Milestone 1: Finding Correlation & Deduplication Engine   [COMPLETED]
 Milestone 2: Attack-Path Narrative & MITRE ATT&CK Chaining [COMPLETED]
 Milestone 3: Natural Language Query Engine (NL-to-Filter)  [COMPLETED]
+Milestone 4: "Next-Check" Advisory Scanner Suggester       [COMPLETED]
 ──────────────────────────────────────────────────────────────────────────
-Milestone 4: "Next-Check" Advisory Scanner Suggester       [CURRENT FOCUS]
-Milestone 5: Human-in-the-Loop Sign-off & Jira/PR Dispatch [PLANNED]
+Milestone 5: Human-in-the-Loop Sign-off & Jira/PR Dispatch [CURRENT FOCUS]
 Milestone 6: Supervised False-Positive Classifier & Trends [PLANNED]
 ```
 
@@ -135,7 +135,7 @@ Milestone 6: Supervised False-Positive Classifier & Trends [PLANNED]
 ---
 
 ### Milestone 4 (Phase 6): "Next-Check" Advisory Scanner Suggester
-- **Status**: **Current Focus**
+- **Status**: **Completed**
 - **Objectives**: Advise the deterministic scan scheduler or human pentester on deeper verification checks based on current findings.
 - **Key Deliverables**:
   - Advisory planner mapping discovered services and vulnerabilities to recommended next-stage tests (e.g. exposed Redis $\rightarrow$ check unauthorized memory dump).
@@ -144,7 +144,7 @@ Milestone 6: Supervised False-Positive Classifier & Trends [PLANNED]
 ---
 
 ### Milestone 5 (Phase 7): Human-in-the-Loop Sign-off & Enterprise Dispatch
-- **Status**: **Planned**
+- **Status**: **Current Focus**
 - **Objectives**: Formalize analyst review governance and automate downstream ticketing.
 - **Key Deliverables**:
   - Review state machine: `DRAFT` $\rightarrow$ `UNDER_REVIEW` $\rightarrow$ `APPROVED` / `REJECTED`.

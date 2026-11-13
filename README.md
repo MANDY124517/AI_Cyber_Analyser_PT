@@ -269,6 +269,12 @@ python cli.py query "Show critical findings in prod with EPSS > 40%"
 python cli.py query "Find vulnerabilities listed on CISA KEV"
 python cli.py query "Show top 5 findings by risk" --export query_results.json
 
+# Execute Milestone 4 "Next-Check" advisory scanner verification playbooks
+python cli.py next-checks --id SEC-001
+python cli.py next-checks --all
+python cli.py next-checks --all --safe-only
+python cli.py next-checks --id SEC-005 --export next_checks_sec005.json
+
 # Run batch analysis and export reports in multiple formats
 python cli.py batch --format json --output report.json
 python cli.py batch --format markdown --output report.md
@@ -317,6 +323,13 @@ The platform exposes an OpenAPI-compliant REST API (`http://127.0.0.1:8000/docs`
 | `POST` | `/api/query/structured` | Directly execute pre-compiled `StructuredFilterQuery` AST against active finding inventory. |
 | `GET` | `/api/query/fields` | Retrieve filterable fields catalog, allowed operators, data types, and query examples. |
 
+### Milestone 4: Next-Check Advisory Scanner Suggester
+| Method | Endpoint | Description |
+|---|---|---|
+| `GET` | `/api/next-checks/rules` | Retrieve complete baseline security verification rules catalog. |
+| `POST` | `/api/next-checks/plan/{finding_id}` | Generate prioritized next-check verification plan for a specific finding (`use_ai=true\|false`). |
+| `POST` | `/api/next-checks/batch` | Generate global verification playbook across all findings (`safe_only=true\|false`). |
+
 ### Reports & Export
 | Method | Endpoint | Description |
 |---|---|---|
@@ -329,7 +342,7 @@ The platform exposes an OpenAPI-compliant REST API (`http://127.0.0.1:8000/docs`
 
 ## 8. Verification & Automated Test Suite
 
-The platform maintains an automated test suite with **100% pass rate (60 / 60 tests)**:
+The platform maintains an automated test suite with **100% pass rate (74 / 74 tests)**:
 
 ```bash
 # Run the complete test suite across unit, integration, and advisory modules
@@ -345,10 +358,12 @@ python -m pytest tests ai_advisory/tests -v
 6. **`test_correlation_api.py`** (2 tests): Tests FastAPI correlation clustering and advisory narrative endpoints.
 7. **`test_attack_path_api.py`** (3 tests): Tests FastAPI attack-path discovery, choke-point calculation, narrative generation, and 404 handling.
 8. **`test_nl_query_api.py`** (4 tests): Tests FastAPI natural language compilation, structured AST execution, and query fields catalog.
-9. **`test_advisory.py`** (4 tests): Tests live/offline EPSS lookup, CISA KEV lookup, CVSS trap handling, and threat intel aggregation.
-10. **`test_correlation.py`** (5 tests): Tests finding similarity calculations, component matching, connected-component clustering, and deterministic reproducibility.
-11. **`test_attack_path.py`** (6 tests): Tests MITRE ATT&CK mapping, zone classification, multi-hop kill-chain discovery, deterministic choke-point selection, and sync/async pipeline execution.
-12. **`test_nl_query.py`** (9 tests): Tests heuristic regex compilation, threat intel filtering, operator evaluation (`EQ`, `NEQ`, `GT`, `CONTAINS`, `IN`, `BETWEEN`), logical combination, and sorting.
+9. **`test_next_check_api.py`** (5 tests): Tests FastAPI next-check rule catalog, single-finding tailored playbooks, 404 validation, and safe-only batch generation.
+10. **`test_advisory.py`** (4 tests): Tests live/offline EPSS lookup, CISA KEV lookup, CVSS trap handling, and threat intel aggregation.
+11. **`test_correlation.py`** (5 tests): Tests finding similarity calculations, component matching, connected-component clustering, and deterministic reproducibility.
+12. **`test_attack_path.py`** (6 tests): Tests MITRE ATT&CK mapping, zone classification, multi-hop kill-chain discovery, deterministic choke-point selection, and sync/async pipeline execution.
+13. **`test_nl_query.py`** (9 tests): Tests heuristic regex compilation, threat intel filtering, operator evaluation (`EQ`, `NEQ`, `GT`, `CONTAINS`, `IN`, `BETWEEN`), logical combination, and sorting.
+14. **`test_next_check.py`** (9 tests): Tests baseline security rule matching across all categories/ports, safety tier tagging (`SAFE_READ_ONLY`, `LOW_IMPACT_PROBE`, `POTENTIALLY_INTRUSIVE`), authorization flags, and command template tailoring.
 
 ---
 
@@ -357,14 +372,15 @@ python -m pytest tests ai_advisory/tests -v
 ```
 c:\AI_Advisory\
 ├── README.md                          # Master project documentation
-├── cli.py                             # Unified platform CLI tool (analyze, correlate, attack-paths, query)
-├── models.py                          # Unified finding models, analyses, and report structures
+├── cli.py                             # Unified platform CLI tool (analyze, correlate, attack-paths, query, next-checks)
+├── models.py                          # Unified finding models, analyses, next-check plans, and report structures
 ├── requirements.txt                   # Platform Python dependencies
 ├── docs/
 │   ├── PROJECT_PHASE_PLAN.md          # Multi-milestone roadmap & implementation tracker
 │   ├── MILESTONE_1_IMPLEMENTATION_PLAN.md # Milestone 1 architectural specification
 │   ├── MILESTONE_2_IMPLEMENTATION_PLAN.md # Milestone 2 architectural specification
-│   └── MILESTONE_3_IMPLEMENTATION_PLAN.md # Milestone 3 architectural specification
+│   ├── MILESTONE_3_IMPLEMENTATION_PLAN.md # Milestone 3 architectural specification
+│   └── MILESTONE_4_IMPLEMENTATION_PLAN.md # Milestone 4 architectural specification
 │
 ├── api/
 │   └── server.py                      # FastAPI application & REST routing
@@ -379,15 +395,15 @@ c:\AI_Advisory\
 │   └── rules.py                       # Formal cybersecurity grounding rule definitions
 ├── schema/                            # Context payloads, normalizers, and JSON schemas
 ├── static/
-│   ├── index.html                     # Unslopped Graphite operations console UI with NL search & AST banner
-│   ├── styles.css                     # 4px grid, neutral ramp, AST pills instrument styling
-│   └── app.js                         # Client controller, finding inspector, query runner & filter renderer
+│   ├── index.html                     # Unslopped Graphite operations console UI with NL search, attack paths & next-checks
+│   ├── styles.css                     # 4px grid, neutral ramp, safety badges, AST pills instrument styling
+│   └── app.js                         # Client controller, finding inspector, query runner, attack paths & next-check renderer
 ├── data/
 │   └── findings.json                  # 15 benchmark enterprise security findings
-├── tests/                             # 36 unit, grounding, hallucination, correlation, attack path & NL query API tests
+├── tests/                             # 41 unit, grounding, hallucination, correlation, attack path, NL query & next-check API tests
 │
 └── ai_advisory/                       # Core AI Advisory & Intelligence Package
-    ├── models.py                      # Threat intel, SSVC, narrative, cluster, attack-path, and NL filter models
+    ├── models.py                      # Threat intel, SSVC, narrative, cluster, attack-path, NL filter & next-check models
     ├── cli.py                         # Standalone advisory CLI
     ├── threat_intel/
     │   ├── epss_client.py             # FIRST.org EPSS client with local caching
@@ -412,10 +428,16 @@ c:\AI_Advisory\
     │   ├── executor.py                # Mathematical in-memory query executor (zero hallucinations)
     │   ├── prompts.py                 # Schema-constrained system and few-shot compilation prompts
     │   └── pipeline.py                # End-to-end NL query pipeline orchestrator
+    ├── next_check/                    # Milestone 4: "Next-Check" Advisory Scanner Suggester
+    │   ├── rule_engine.py             # Deterministic verification baseline rule catalog & matcher
+    │   ├── models.py                  # NextCheckSuggestion, FindingNextCheckPlan, BatchNextCheckReport
+    │   ├── prompts.py                 # Isolated schema-constrained advisory tailor prompts
+    │   ├── advisor.py                 # Grounded AI verification tailor with 100% deterministic fallback
+    │   └── pipeline.py                # End-to-end NextCheckPipeline orchestrator
     ├── narrative/
     │   └── generator.py               # Finding prioritization narrative generator
     ├── data/                          # Bundled offline threat catalogs & sample findings
-    └── tests/                         # Pytest suite for advisory, correlation, attack paths & NL query
+    └── tests/                         # Pytest suite for advisory, correlation, attack paths, NL query & next checks
 ```
 
 ---
@@ -426,4 +448,6 @@ As outlined in [`docs/PROJECT_PHASE_PLAN.md`](file:///c:/AI_Advisory/docs/PROJEC
 * **Milestone 1 (Complete)**: Classical Finding Correlation & Deduplication Engine (Pairwise composite scoring, graph clustering, advisory narratives, UI modal, CLI).
 * **Milestone 2 (Complete)**: Attack-Path Chaining & Lateral Movement Analysis (MITRE ATT&CK technique mapping, defense zone hierarchy, multi-hop kill chain formulation, deterministic choke-point mitigation identification, web console timeline modal, CLI).
 * **Milestone 3 (Complete)**: Natural Language Query Engine over Findings (NL-to-Filter AST compilation, deterministic in-memory executor with zero hallucinations, web console prompt bar with active AST pills, REST API endpoints, CLI subcommand).
-* **Milestone 4 (Next)**: Enterprise Context Enrichment & Bi-Directional Ticketing (CMDB asset mapping, automated GitHub PR patch generation, Jira/ServiceNow bi-directional sync).
+* **Milestone 4 (Complete)**: "Next-Check" Advisory Scanner Suggester (Deterministic baseline verification rule catalog, safety classification tiers `SAFE_READ_ONLY`/`LOW_IMPACT_PROBE`/`POTENTIALLY_INTRUSIVE`, evidence-tailored command templates, web console verification playbook modal, REST API, CLI subcommand).
+* **Milestone 5 (Next)**: Human-in-the-Loop Sign-off & Enterprise Dispatch (Review state machine `DRAFT` &rarr; `UNDER_REVIEW` &rarr; `APPROVED`/`REJECTED`, automated Jira ticket generator, ServiceNow incident formatting, automated GitHub PR patch branch creation).
+* **Milestone 6 (Planned)**: Supervised False-Positive Classifier & Posture Drift Analytics (Classical ML model trained on analyst override history, release-over-release risk delta tracking).

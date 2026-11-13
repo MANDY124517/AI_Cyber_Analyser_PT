@@ -217,3 +217,4 @@ class BatchNextCheckReport(BaseModel):
 - Update `README.md` with CLI commands and API endpoints.
 - Update `docs/PROJECT_PHASE_PLAN.md` tracking Milestone 4 progress.
 - Commit all changes cleanly to Git.
+

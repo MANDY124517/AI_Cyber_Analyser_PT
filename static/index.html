@@ -63,6 +63,12 @@
                     </span>
                     Attack paths
                 </button>
+                <button class="btn btn-secondary btn-xs" id="btn-open-next-checks" title="View Global Next-Check Verification Playbook">
+                    <span class="icon">
+                        <svg viewBox="0 0 24 24"><polyline points="9 11 12 14 22 4"></polyline><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"></path></svg>
+                    </span>
+                    Next checks
+                </button>
                 <button class="btn btn-secondary btn-xs" id="btn-open-query-guide" title="Natural Language Query Engine Reference">
                     <span class="icon">
                         <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"></circle><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"></path><line x1="12" y1="17" x2="12.01" y2="17"></line></svg>
@@ -303,6 +309,10 @@
                         <button class="tab-nav-btn" data-tab="tab-attack-paths" role="tab" aria-selected="false">
                             <span class="icon"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"></circle><line x1="22" y1="12" x2="18" y2="12"></line><line x1="6" y1="12" x2="2" y2="12"></line><line x1="12" y1="6" x2="12" y2="2"></line><line x1="12" y1="22" x2="12" y2="18"></line></svg></span>
                             Attack paths
+                        </button>
+                        <button class="tab-nav-btn" data-tab="tab-next-checks" role="tab" aria-selected="false">
+                            <span class="icon"><svg viewBox="0 0 24 24"><polyline points="9 11 12 14 22 4"></polyline><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"></path></svg></span>
+                            Next checks
                         </button>
                     </nav>
 
@@ -554,6 +564,28 @@
 
                             <div id="insp-paths-list" style="display: flex; flex-direction: column; gap: 10px;">
                                 <p style="color: var(--text-muted); font-size: 11.5px;">Click "Attack paths" in the top bar to evaluate kill chains across the fleet.</p>
+                            </div>
+                        </div>
+
+                        <!-- 8. NEXT CHECKS ADVISORY PLAYBOOK VIEW -->
+                        <div class="tab-content-panel" id="tab-next-checks" role="tabpanel">
+                            <div class="section-card">
+                                <div style="display: flex; justify-content: space-between; align-items: center;">
+                                    <span class="section-header-title">
+                                        <span class="icon"><svg viewBox="0 0 24 24"><polyline points="9 11 12 14 22 4"></polyline><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"></path></svg></span>
+                                        Advisory verification playbook
+                                    </span>
+                                    <div style="display: flex; gap: 6px;">
+                                        <span class="metric-badge badge-low" id="insp-nc-safe-badge">0 Safe</span>
+                                        <span class="metric-badge badge-medium" id="insp-nc-low-badge">0 Low-impact</span>
+                                        <span class="metric-badge badge-critical" id="insp-nc-intrusive-badge">0 Auth req</span>
+                                    </div>
+                                </div>
+                                <p class="section-lead-text" id="insp-nc-rationale">Evidence-tailored security verification checks to measure blast radius.</p>
+                            </div>
+
+                            <div id="insp-next-checks-list" style="display: flex; flex-direction: column; gap: 10px;">
+                                <p style="color: var(--text-muted); font-size: 11.5px;">Select a finding to inspect recommended verification checks.</p>
                             </div>
                         </div>
                     </div>
@@ -961,6 +993,55 @@
                                 <tr><td><code>composite_risk_score</code></td><td>float</td><td>EQ, GT, GTE, LT, LTE</td><td>Risk score synthesized across factors (0-100)</td></tr>
                             </tbody>
                         </table>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- MODAL: NEXT-CHECK ADVISORY PLAYBOOK -->
+        <div class="modal-backdrop" id="next-checks-modal" style="display: none;" role="dialog" aria-modal="true" aria-labelledby="nc-modal-title">
+            <div class="modal-dialog modal-lg" style="max-width: 980px;">
+                <div class="modal-header-bar">
+                    <span class="modal-header-title" id="nc-modal-title">
+                        <span class="icon"><svg viewBox="0 0 24 24"><polyline points="9 11 12 14 22 4"></polyline><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"></path></svg></span>
+                        Global verification playbooks & advisory next-checks
+                    </span>
+                    <button class="modal-close-btn" id="btn-close-next-checks" aria-label="Close modal">
+                        <span class="icon"><svg viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></span>
+                    </button>
+                </div>
+                <div class="modal-body-content">
+                    <!-- Clean Verification Telemetry Ribbon -->
+                    <div class="three-col-grid" style="background-color: var(--surface-card); border: 1px solid var(--hairline); border-radius: var(--radius-control); padding: 14px 16px;">
+                        <div>
+                            <div style="font-size: 11px; color: var(--text-muted);">Total checks planned</div>
+                            <div id="nc-stat-total" style="font-family: var(--font-mono); font-size: 20px; font-weight: 500; color: var(--text-primary); margin-top: 2px;">--</div>
+                        </div>
+                        <div>
+                            <div style="font-size: 11px; color: var(--text-muted);">Safe read-only audits</div>
+                            <div id="nc-stat-safe" style="font-family: var(--font-mono); font-size: 20px; font-weight: 500; color: var(--status-good-text); margin-top: 2px;">--</div>
+                        </div>
+                        <div>
+                            <div style="font-size: 11px; color: var(--text-muted);">Intrusive (Auth Required)</div>
+                            <div id="nc-stat-intrusive" style="font-family: var(--font-mono); font-size: 20px; font-weight: 500; color: var(--status-critical-text); margin-top: 2px;">--</div>
+                        </div>
+                    </div>
+
+                    <div style="display: flex; justify-content: space-between; align-items: center;">
+                        <div style="display: flex; gap: 8px;">
+                            <button class="btn btn-secondary btn-xs" id="btn-nc-filter-all">All checks</button>
+                            <button class="btn btn-secondary btn-xs" id="btn-nc-filter-safe">Safe only</button>
+                            <button class="btn btn-primary btn-xs" id="btn-run-batch-nc">
+                                <span class="icon"><svg viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg></span>
+                                <span id="btn-run-batch-nc-text">Refresh playbooks</span>
+                            </button>
+                        </div>
+                        <span style="font-size: 11px; color: var(--text-muted); font-family: var(--font-mono);">Deterministic rules &bull; Zero destructive payloads</span>
+                    </div>
+
+                    <!-- Next Checks Container -->
+                    <div id="next-checks-container" style="max-height: 520px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px;">
+                        <p style="color: var(--text-muted); font-size: 12px;">Loading verification playbooks...</p>
                     </div>
                 </div>
             </div>

@@ -45,9 +45,10 @@ from benchmark.metrics import ModelBenchmarkResult
 from ai_advisory.correlation import CorrelationPipeline
 from ai_advisory.attack_path import AttackPathPipeline
 from ai_advisory.nl_query import NLQueryPipeline
+from ai_advisory.next_check import NextCheckPipeline
 from ai_advisory.models import (
     CorrelationReport, CorrelationCluster, AttackPathReport, AttackPath,
-    StructuredFilterQuery, NLQueryResult
+    StructuredFilterQuery, NLQueryResult, FindingNextCheckPlan, BatchNextCheckReport
 )
 
 app = FastAPI(
@@ -89,6 +90,7 @@ grounding_evaluator = GroundingEvaluator()
 benchmark_runner = BenchmarkRunner()
 correlation_pipeline = CorrelationPipeline()
 nl_query_pipeline = NLQueryPipeline()
+next_check_pipeline = NextCheckPipeline()
 
 # In-memory store of enriched findings for interactive updates
 state: Dict[str, EnrichedFinding] = {}
@@ -599,6 +601,68 @@ async def get_query_fields():
             "List top 5 findings by composite risk score"
         ]
     }
+
+
+# ==============================================================================
+# Milestone 4: Next-Check Advisory Scanner Suggester Endpoints
+# ==============================================================================
+@app.get("/api/next-checks/rules")
+async def get_next_check_rules():
+    """Return catalog of all baseline security verification rules."""
+    rules = next_check_pipeline.get_catalog_rules()
+    return {"total_rules": len(rules), "rules": [r.model_dump() for r in rules]}
+
+
+@app.post("/api/next-checks/plan/{finding_id}", response_model=FindingNextCheckPlan)
+async def generate_next_check_plan(
+    finding_id: str,
+    use_ai: bool = Query(False, description="Use live LLM tailoring instead of deterministic fallback")
+):
+    """Generate a prioritized next-check verification plan for a specific finding."""
+    _init_default_findings()
+    fid = finding_id.upper()
+    if fid not in state:
+        raise HTTPException(status_code=404, detail=f"Finding '{finding_id}' not found")
+
+    finding = state[fid].finding
+    try:
+        if use_ai:
+            plan = await next_check_pipeline.plan_for_finding(finding)
+        else:
+            plan = next_check_pipeline.plan_for_finding_sync(finding)
+        return plan
+    except Exception as e:
+        logger.error(f"Failed to generate next-check plan for {finding_id}: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=f"Next-check planning failed: {str(e)}")
+
+
+@app.post("/api/next-checks/batch", response_model=BatchNextCheckReport)
+async def generate_next_checks_batch(
+    safe_only: bool = Query(False, description="Filter suggestions to only SAFE_READ_ONLY checks")
+):
+    """Generate global verification playbook across all active findings."""
+    _init_default_findings()
+    findings = [item.finding for item in state.values()]
+    try:
+        report = next_check_pipeline.plan_batch_sync(findings)
+        if safe_only:
+            filtered_plans = []
+            for p in report.plans:
+                safe_suggs = [s for s in p.suggestions if s.safety_rating == "SAFE_READ_ONLY"]
+                filtered_p = p.model_copy()
+                filtered_p.suggestions = safe_suggs
+                filtered_p.total_checks = len(safe_suggs)
+                filtered_p.intrusive_checks_count = 0
+                filtered_p.low_impact_count = 0
+                filtered_plans.append(filtered_p)
+            report.plans = filtered_plans
+            report.total_checks_generated = sum(p.total_checks for p in filtered_plans)
+            report.intrusive_count = 0
+            report.low_impact_count = 0
+        return report
+    except Exception as e:
+        logger.error(f"Batch next-check planning failed: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=f"Batch next-check planning failed: {str(e)}")
 
 
 # Grounding & Schema Endpoints

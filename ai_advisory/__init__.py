@@ -24,8 +24,14 @@ from .models import (
     FilterClause,
     StructuredFilterQuery,
     NLQueryResult,
+    NextCheckType,
+    SafetyRating,
+    NextCheckSuggestion,
+    FindingNextCheckPlan,
+    BatchNextCheckReport,
 )
 from .pipeline import AIAdvisoryPipeline
+from .next_check import NextCheckPipeline, NextCheckRuleEngine, NextCheckAdvisor
 
 __all__ = [
     "ThreatIntelData",
@@ -48,5 +54,13 @@ __all__ = [
     "FilterClause",
     "StructuredFilterQuery",
     "NLQueryResult",
+    "NextCheckType",
+    "SafetyRating",
+    "NextCheckSuggestion",
+    "FindingNextCheckPlan",
+    "BatchNextCheckReport",
+    "NextCheckPipeline",
+    "NextCheckRuleEngine",
+    "NextCheckAdvisor",
     "AIAdvisoryPipeline",
 ]
