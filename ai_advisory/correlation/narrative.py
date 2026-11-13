@@ -1,6 +1,8 @@
 from __future__ import annotations
 import os
+import re
 import json
+import asyncio
 import logging
 from typing import Dict, Any, List, Optional
 import httpx
@@ -29,6 +31,13 @@ class CorrelationNarrator:
         self.ollama_host = raw_host
 
         self.provider = provider or self._detect_provider()
+        self._ollama_lock_instance: Optional[asyncio.Lock] = None
+
+    @property
+    def ollama_lock(self) -> asyncio.Lock:
+        if self._ollama_lock_instance is None:
+            self._ollama_lock_instance = asyncio.Lock()
+        return self._ollama_lock_instance
 
     def _detect_provider(self) -> str:
         provider_env = os.getenv("LLM_PROVIDER", "").lower().strip()
@@ -70,7 +79,8 @@ class CorrelationNarrator:
             try:
                 return await self._generate_with_ollama(cluster, member_findings)
             except Exception as e:
-                logger.warning(f"Ollama cluster narrative generation failed: {e}. Falling back to heuristic.")
+                err_detail = str(e) or type(e).__name__
+                logger.warning(f"Ollama cluster narrative generation failed ({err_detail}). Falling back to heuristic.")
 
         # 2. High-Fidelity Deterministic Fallback Heuristic
         return self._generate_offline_heuristic(cluster, member_findings)
@@ -164,23 +174,29 @@ class CorrelationNarrator:
     ) -> CorrelationNarrative:
         payload = build_correlation_prompt_payload(cluster.model_dump(), member_findings)
         model = os.getenv("OLLAMA_MODEL", "qwen2.5:7b")
-        timeout_cfg = httpx.Timeout(4.0, connect=1.5)
-        async with httpx.AsyncClient(timeout=timeout_cfg) as client:
-            resp = await client.post(
-                f"{self.ollama_host}/api/generate",
-                json={
-                    "model": model,
-                    "system": payload["system"],
-                    "prompt": payload["user"],
-                    "format": "json",
-                    "stream": False,
-                    "options": {"temperature": 0.2}
-                }
-            )
-            resp.raise_for_status()
-            content = resp.json().get("response", "{}")
-            parsed = json.loads(content)
-            return CorrelationNarrative.model_validate(parsed)
+        timeout_cfg = httpx.Timeout(60.0, connect=5.0)
+        async with self.ollama_lock:
+            async with httpx.AsyncClient(timeout=timeout_cfg) as client:
+                resp = await client.post(
+                    f"{self.ollama_host}/api/chat",
+                    json={
+                        "model": model,
+                        "messages": [
+                            {"role": "system", "content": payload["system"]},
+                            {"role": "user", "content": payload["user"]}
+                        ],
+                        "format": "json",
+                        "stream": False,
+                        "options": {"temperature": 0.2}
+                    }
+                )
+                resp.raise_for_status()
+                data = resp.json()
+                content = data.get("message", {}).get("content", "{}")
+                cleaned = re.sub(r"^```json\s*", "", content.strip())
+                cleaned = re.sub(r"```$", "", cleaned.strip())
+                parsed = json.loads(cleaned)
+                return CorrelationNarrative.model_validate(parsed)
 
     def _generate_offline_heuristic(
         self,

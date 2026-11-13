@@ -378,23 +378,28 @@ class NextCheckRuleEngine:
         """
         matched: List[NextCheckRule] = []
 
-        category = getattr(finding, "category", "") or ""
-        cat_upper = category.upper()
+        def _get(f: str, d: Any = "") -> Any:
+            if isinstance(finding, dict):
+                return finding.get(f, d)
+            return getattr(finding, f, d)
 
-        title = getattr(finding, "title", "") or ""
-        title_lower = title.lower()
+        category = str(_get("category", "") or "")
+        cat_upper = category.upper().strip()
 
-        component = getattr(finding, "component", "") or ""
-        comp_lower = component.lower()
+        title = str(_get("title", "") or "")
+        title_lower = title.lower().strip()
 
-        cve_id = getattr(finding, "cve_id", "") or ""
-        cve_upper = cve_id.upper()
+        component = str(_get("component", "") or "")
+        comp_lower = component.lower().strip()
 
-        endpoint = getattr(finding, "endpoint", "") or ""
-        endpoint_lower = endpoint.lower()
+        cve_id = str(_get("cve_id", "") or "")
+        cve_upper = cve_id.upper().strip()
+
+        endpoint = str(_get("endpoint", "") or "")
+        endpoint_lower = endpoint.lower().strip()
 
         # Extract open ports from evidence if present
-        evidence = getattr(finding, "evidence", {}) or {}
+        evidence = _get("evidence", {}) or {}
         evidence_str = str(evidence).lower()
         ports: List[int] = []
         if isinstance(evidence, dict):
@@ -426,11 +431,13 @@ class NextCheckRuleEngine:
 
             score = 0
 
-            # 1. Category Matching
-            for cat in rule.categories:
-                if cat in cat_upper or cat_upper in cat:
-                    score += 3
-                    break
+            # 1. Category Matching (only match when non-empty)
+            if cat_upper:
+                for cat in rule.categories:
+                    cat_clean = cat.strip().upper()
+                    if cat_clean and (cat_clean in cat_upper or cat_upper in cat_clean):
+                        score += 3
+                        break
 
             # 2. Port Matching
             if rule.ports and any(p in rule.ports for p in ports):
@@ -438,12 +445,15 @@ class NextCheckRuleEngine:
 
             # 3. Keyword Matching across Title, Component, Endpoint, Evidence, CVE
             for kw in rule.keywords:
+                kw_clean = kw.strip().lower()
+                if not kw_clean:
+                    continue
                 if (
-                    kw in title_lower
-                    or kw in comp_lower
-                    or kw in endpoint_lower
-                    or kw in evidence_str
-                    or kw in cve_upper.lower()
+                    kw_clean in title_lower
+                    or kw_clean in comp_lower
+                    or kw_clean in endpoint_lower
+                    or kw_clean in evidence_str
+                    or kw_clean in cve_upper.lower()
                 ):
                     score += 2
 

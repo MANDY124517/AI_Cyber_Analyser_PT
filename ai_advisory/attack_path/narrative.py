@@ -1,6 +1,7 @@
 from __future__ import annotations
 import os
 import json
+import asyncio
 import logging
 import re
 from typing import Dict, Any, List, Optional
@@ -31,6 +32,13 @@ class AttackPathNarrator:
         self.ollama_host = raw_host
 
         self.provider = provider or self._detect_provider()
+        self._ollama_lock_instance: Optional[asyncio.Lock] = None
+
+    @property
+    def ollama_lock(self) -> asyncio.Lock:
+        if self._ollama_lock_instance is None:
+            self._ollama_lock_instance = asyncio.Lock()
+        return self._ollama_lock_instance
 
     def _detect_provider(self) -> str:
         provider_env = os.getenv("LLM_PROVIDER", "").lower().strip()
@@ -72,7 +80,8 @@ class AttackPathNarrator:
             try:
                 return await self._generate_with_ollama(path, findings_context)
             except Exception as e:
-                logger.warning(f"Ollama attack path narrative generation failed: {e}. Falling back to heuristic.")
+                err_detail = str(e) or type(e).__name__
+                logger.warning(f"Ollama attack path narrative generation failed ({err_detail}). Falling back to heuristic.")
 
         # 2. High-Fidelity Deterministic Fallback Heuristic
         return self._generate_offline_heuristic(path, findings_context)
@@ -176,7 +185,7 @@ class AttackPathNarrator:
         findings_context: Dict[str, Any]
     ) -> AttackPathNarrative:
         user_prompt = build_attack_path_user_prompt(path, findings_context)
-        model = os.getenv("OLLAMA_MODEL", "llama3.2:latest")
+        model = os.getenv("OLLAMA_MODEL", "qwen2.5:7b")
         url = f"{self.ollama_host}/api/chat"
 
         body = {
@@ -189,17 +198,17 @@ class AttackPathNarrator:
             "stream": False,
             "options": {"temperature": 0.2}
         }
-        # Use short connect timeout to avoid hanging if daemon is down
-        timeout_cfg = httpx.Timeout(45.0, connect=2.0)
-        async with httpx.AsyncClient(timeout=timeout_cfg) as client:
-            resp = await client.post(url, json=body)
-            resp.raise_for_status()
-            data = resp.json()
-            content = data.get("message", {}).get("content", "{}")
-            cleaned = re.sub(r"^```json\s*", "", content.strip())
-            cleaned = re.sub(r"```$", "", cleaned.strip())
-            parsed = json.loads(cleaned)
-            return AttackPathNarrative.model_validate(self._normalize_parsed_payload(parsed))
+        timeout_cfg = httpx.Timeout(60.0, connect=5.0)
+        async with self.ollama_lock:
+            async with httpx.AsyncClient(timeout=timeout_cfg) as client:
+                resp = await client.post(url, json=body)
+                resp.raise_for_status()
+                data = resp.json()
+                content = data.get("message", {}).get("content", "{}")
+                cleaned = re.sub(r"^```json\s*", "", content.strip())
+                cleaned = re.sub(r"```$", "", cleaned.strip())
+                parsed = json.loads(cleaned)
+                return AttackPathNarrative.model_validate(self._normalize_parsed_payload(parsed))
 
     def _generate_offline_heuristic(
         self,

@@ -9,6 +9,7 @@ from __future__ import annotations
 import os
 import re
 import json
+import asyncio
 import logging
 from typing import Dict, Any, List, Optional
 import httpx
@@ -69,6 +70,13 @@ class NextCheckAdvisor:
         self.ollama_host = raw_host
 
         self.provider = provider or self._detect_provider()
+        self._ollama_lock_instance: Optional[asyncio.Lock] = None
+
+    @property
+    def ollama_lock(self) -> asyncio.Lock:
+        if self._ollama_lock_instance is None:
+            self._ollama_lock_instance = asyncio.Lock()
+        return self._ollama_lock_instance
 
     def _detect_provider(self) -> str:
         provider_env = os.getenv("LLM_PROVIDER", "").lower().strip()
@@ -112,7 +120,8 @@ class NextCheckAdvisor:
             try:
                 return await self._generate_with_ollama(finding, matched_rules)
             except Exception as e:
-                logger.warning(f"Ollama next-check generation failed: {e}. Falling back to deterministic plan.")
+                err_detail = str(e) or type(e).__name__
+                logger.warning(f"Ollama next-check generation failed ({err_detail}). Falling back to deterministic plan.")
 
         return self.generate_plan_sync(finding, matched_rules)
 
@@ -130,12 +139,17 @@ class NextCheckAdvisor:
         matched_rules: List[NextCheckRule]
     ) -> FindingNextCheckPlan:
         """Tailors baseline rule templates to the target finding telemetry without an LLM."""
-        fid = getattr(finding, "id", "SEC-UNKNOWN")
-        title = getattr(finding, "title", "Security Finding")
-        sev = getattr(finding, "severity", "MEDIUM")
-        asset = getattr(finding, "asset", "target.internal")
-        endpoint = getattr(finding, "endpoint", "") or ""
-        evidence = getattr(finding, "evidence", {}) or {}
+        def _get(f: str, d: Any = "") -> Any:
+            if isinstance(finding, dict):
+                return finding.get(f, d)
+            return getattr(finding, f, d)
+
+        fid = _get("id", "SEC-UNKNOWN")
+        title = _get("title", "Security Finding")
+        sev = _get("severity", "MEDIUM")
+        asset = _get("asset", "target.internal")
+        endpoint = _get("endpoint", "") or ""
+        evidence = _get("evidence", {}) or {}
 
         # 1. Parameter extraction
         param = "id"
@@ -355,16 +369,17 @@ class NextCheckAdvisor:
             "stream": False,
             "options": {"temperature": 0.2}
         }
-        timeout_cfg = httpx.Timeout(45.0, connect=2.0)
-        async with httpx.AsyncClient(timeout=timeout_cfg) as client:
-            resp = await client.post(url, json=body)
-            resp.raise_for_status()
-            data = resp.json()
-            content = data.get("message", {}).get("content", "{}")
-            cleaned = re.sub(r"^```json\s*", "", content.strip())
-            cleaned = re.sub(r"```$", "", cleaned.strip())
-            parsed = json.loads(cleaned)
-            return self._parse_and_validate(parsed, finding, matched_rules)
+        timeout_cfg = httpx.Timeout(60.0, connect=5.0)
+        async with self.ollama_lock:
+            async with httpx.AsyncClient(timeout=timeout_cfg) as client:
+                resp = await client.post(url, json=body)
+                resp.raise_for_status()
+                data = resp.json()
+                content = data.get("message", {}).get("content", "{}")
+                cleaned = re.sub(r"^```json\s*", "", content.strip())
+                cleaned = re.sub(r"```$", "", cleaned.strip())
+                parsed = json.loads(cleaned)
+                return self._parse_and_validate(parsed, finding, matched_rules)
 
     def _parse_and_validate(
         self,
@@ -373,11 +388,16 @@ class NextCheckAdvisor:
         matched_rules: List[NextCheckRule]
     ) -> FindingNextCheckPlan:
         """Validate LLM output and populate counts accurately, enforcing authoritative baseline rules."""
-        fid = getattr(finding, "id", "SEC-UNKNOWN")
+        def _get(f: str, d: Any = "") -> Any:
+            if isinstance(finding, dict):
+                return finding.get(f, d)
+            return getattr(finding, f, d)
+
+        fid = _get("id", "SEC-UNKNOWN")
         parsed["finding_id"] = fid
-        parsed["finding_title"] = getattr(finding, "title", "Security Finding")
-        parsed["finding_severity"] = getattr(finding, "severity", "MEDIUM")
-        parsed["asset"] = getattr(finding, "asset", "target.internal")
+        parsed["finding_title"] = _get("title", "Security Finding")
+        parsed["finding_severity"] = _get("severity", "MEDIUM")
+        parsed["asset"] = _get("asset", "target.internal")
 
         suggs = parsed.get("suggestions", [])
         if not suggs:

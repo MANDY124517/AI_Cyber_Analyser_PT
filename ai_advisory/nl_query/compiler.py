@@ -2,6 +2,7 @@ from __future__ import annotations
 import os
 import re
 import json
+import asyncio
 import logging
 from typing import Dict, Any, List, Optional, Literal
 import httpx
@@ -46,6 +47,13 @@ class NLQueryCompiler:
         self.ollama_host = raw_host
 
         self.provider = provider or self._detect_provider()
+        self._ollama_lock_instance: Optional[asyncio.Lock] = None
+
+    @property
+    def ollama_lock(self) -> asyncio.Lock:
+        if self._ollama_lock_instance is None:
+            self._ollama_lock_instance = asyncio.Lock()
+        return self._ollama_lock_instance
 
     def _detect_provider(self) -> str:
         provider_env = os.getenv("LLM_PROVIDER", "").lower().strip()
@@ -89,7 +97,8 @@ class NLQueryCompiler:
             try:
                 return await self._compile_with_ollama(user_query)
             except Exception as e:
-                logger.warning(f"Ollama query compilation failed: {e}. Falling back to heuristic.")
+                err_detail = str(e) or type(e).__name__
+                logger.warning(f"Ollama query compilation failed ({err_detail}). Falling back to heuristic.")
 
         # 2. Deterministic High-Fidelity Heuristic Compilation
         return self._heuristic_compile(user_query)
@@ -149,7 +158,7 @@ class NLQueryCompiler:
 
     async def _compile_with_ollama(self, user_query: str) -> StructuredFilterQuery:
         prompt = build_nl_query_prompt(user_query)
-        model = os.getenv("OLLAMA_MODEL", "llama3.2:latest")
+        model = os.getenv("OLLAMA_MODEL", "qwen2.5:7b")
         url = f"{self.ollama_host}/api/chat"
 
         body = {
@@ -162,14 +171,15 @@ class NLQueryCompiler:
             "stream": False,
             "options": {"temperature": 0.1}
         }
-        timeout_cfg = httpx.Timeout(20.0, connect=2.0)
-        async with httpx.AsyncClient(timeout=timeout_cfg) as client:
-            resp = await client.post(url, json=body)
-            resp.raise_for_status()
-            data = resp.json()
-            content = data.get("message", {}).get("content", "{}")
-            parsed = json.loads(_clean_json_str(content))
-            return self._validate_and_normalize(parsed, user_query)
+        timeout_cfg = httpx.Timeout(45.0, connect=5.0)
+        async with self.ollama_lock:
+            async with httpx.AsyncClient(timeout=timeout_cfg) as client:
+                resp = await client.post(url, json=body)
+                resp.raise_for_status()
+                data = resp.json()
+                content = data.get("message", {}).get("content", "{}")
+                parsed = json.loads(_clean_json_str(content))
+                return self._validate_and_normalize(parsed, user_query)
 
     def _validate_and_normalize(self, parsed: Dict[str, Any], raw_query: str) -> StructuredFilterQuery:
         """Validate, map synonyms, and normalize LLM JSON into StructuredFilterQuery."""
