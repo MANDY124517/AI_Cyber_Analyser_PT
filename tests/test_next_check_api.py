@@ -4,9 +4,10 @@ Integration Tests for Milestone 4: Next-Check Advisory Scanner REST API.
 
 import pytest
 from fastapi.testclient import TestClient
-from api.server import app
+from api.server import app, next_check_pipeline
 
 client = TestClient(app)
+next_check_pipeline.advisor.provider = "offline"
 
 
 def test_api_get_next_check_rules():
@@ -78,3 +79,4 @@ def test_api_generate_next_checks_batch_safe_only():
         for s in plan["suggestions"]:
             assert s["safety_rating"] == "SAFE_READ_ONLY"
             assert s["authorization_required"] is False
+

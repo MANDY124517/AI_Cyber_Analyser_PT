@@ -93,26 +93,29 @@ class CybersecurityAIEngine:
 
         # 1. Execute live LLM inference with resilient offline fallback
         res: Optional[FindingAnalysis] = None
+        is_fallback = False
         try:
             if self.provider == "openai" and self.openai_key:
-                res = await self._analyze_with_openai(finding)
+                res = await self._analyze_with_openai(finding, target_model=target_model)
             elif self.provider == "gemini" and self.gemini_key:
-                res = await self._analyze_with_gemini(finding)
+                res = await self._analyze_with_gemini(finding, target_model=target_model)
             elif self.provider == "anthropic" and self.anthropic_key:
-                res = await self._analyze_with_anthropic(finding)
+                res = await self._analyze_with_anthropic(finding, target_model=target_model)
             elif self.provider == "ollama":
                 res = await self._analyze_with_ollama(finding, target_model=target_model)
             else:
                 res = self._generate_dynamic_analysis(finding)
+                is_fallback = True
         except Exception:
             res = self._generate_dynamic_analysis(finding)
+            is_fallback = True
 
         if res is not None:
-            self._finding_cache[fp] = res
+            if not is_fallback and res.model_used != "cyber-dynamic-analyzer-v1":
+                self._finding_cache[fp] = res
             return res
 
         res = self._generate_dynamic_analysis(finding)
-        self._finding_cache[fp] = res
         return res
 
     def _generate_dynamic_analysis(self, finding: SecurityFinding) -> FindingAnalysis:
@@ -121,11 +124,30 @@ class CybersecurityAIEngine:
         cat = finding.category.upper()
         title = finding.title
 
-        # Determine confidence based on evidence quality
-        has_logs = "log" in str(finding.evidence).lower() or "socket" in str(finding.evidence).lower()
-        has_payload = "payload" in str(finding.evidence).lower() or "curl" in str(finding.evidence).lower()
-        confidence_score = 0.95 if (has_logs and has_payload) else (0.88 if (has_logs or has_payload) else 0.75)
-        conf_rating = "HIGH" if confidence_score >= 0.85 else ("MEDIUM" if confidence_score >= 0.65 else "LOW")
+        # Determine confidence based on whether evidence values actually support a detection
+        evidence = finding.evidence if isinstance(finding.evidence, dict) else {}
+        evidence_values = [
+            str(v).strip() for v in evidence.values()
+            if v is not None and str(v).strip() and str(v).strip().lower() not in ("none", "null", "false", "{}", "[]", "''", '""')
+        ]
+        val_text = " ".join(evidence_values).lower() if evidence_values else ""
+
+        has_log_indicators = any(ind in val_text for ind in ["error", "fail", "tcp", "udp", "syn", "blocked", "listen", "status: 200", "status: 500", "exception", "timed out", "unauthorized", "access denied"])
+        has_payload_indicators = any(ind in val_text for ind in ["${", "<script", "onerror", "select ", "union ", "http://", "https://", "ldap://", "../", "bearer ", "aws_secret", "jwt", "allusers"])
+        supports_detection = bool(has_log_indicators or has_payload_indicators or (len(evidence_values) >= 2 and any(len(v) > 20 for v in evidence_values)))
+
+        if supports_detection:
+            confidence_score = 0.95 if (has_log_indicators and has_payload_indicators) else (0.88 if (has_log_indicators or has_payload_indicators) else 0.75)
+            conf_rating = "HIGH" if confidence_score >= 0.85 else ("MEDIUM" if confidence_score >= 0.65 else "LOW")
+            ev_interpretation = f"Scanner and telemetry data indicate verified anomaly on endpoint '{finding.endpoint or 'service port'}'. Telemetry fields: {list(evidence.keys())} provide affirmative detection."
+            conf_reasoning = f"Assigned confidence score of {confidence_score:.2f} ({conf_rating}) based on telemetry provided by {finding.discovery_tool or 'automated inspection'}."
+            verif_steps = f"Re-scan asset {finding.asset} using {finding.discovery_tool or 'security scanner'} to confirm resolution."
+        else:
+            confidence_score = 0.40
+            conf_rating = "LOW"
+            ev_interpretation = f"Scanner telemetry does not establish affirmative detection for endpoint '{finding.endpoint or 'service port'}'. Verification evidence is unavailable."
+            conf_reasoning = f"Assigned confidence score of {confidence_score:.2f} ({conf_rating}) because telemetry values do not provide verified anomaly detection from {finding.discovery_tool or 'scanner'}."
+            verif_steps = f"Direct verification unavailable from current evidence. Perform targeted validation testing on {finding.asset}."
 
         priority_map = {
             "CRITICAL": "P0 - Critical",
@@ -159,16 +181,16 @@ class CybersecurityAIEngine:
                 business_impact=f"Potential violation of internal security baselines, risk to data confidentiality and service reliability.",
                 blast_radius=f"Confined to {finding.asset} and closely integrated upstream microservices."
             ),
-            evidence_interpretation=f"Scanner and telemetry data indicate verified anomaly on endpoint '{finding.endpoint or 'service port'}'. Telemetry fields: {list(finding.evidence.keys())} provide affirmative detection.",
+            evidence_interpretation=ev_interpretation,
             recommended_remediation=RemediationPlan(
                 immediate_mitigation=f"Restrict network ingress to {finding.asset} or deploy WAF filtering rules targeting anomalous patterns.",
                 permanent_fix=f"Apply official security updates, enforce strict input validation/authorization checks, and reconfigure component '{finding.component or 'service'}'.",
                 code_sample_patch=f"# Remediation patch for {finding.asset}\n# 1. Update component configuration\n# 2. Enforce strict parameter validation\n# 3. Apply least-privilege access policies",
-                verification_steps=f"Re-scan asset {finding.asset} using {finding.discovery_tool or 'security scanner'} to confirm resolution."
+                verification_steps=verif_steps
             ),
             executive_summary=f"Security analysis identified a {finding.severity.lower()}-risk {finding.category} vulnerability on '{finding.asset}' requiring {priority} remediation to prevent unauthorized access.",
             developer_oriented_explanation=f"Developers should inspect the handling of endpoint '{finding.endpoint}' in '{finding.component}'. Ensure inputs are sanitized, authentication and authorization barriers are strictly enforced, and outdated dependencies are patched.",
-            confidence_reasoning=f"Assigned confidence score of {confidence_score:.2f} ({conf_rating}) based on telemetry provided by {finding.discovery_tool or 'automated inspection'}.",
+            confidence_reasoning=conf_reasoning,
             confidence_score=confidence_score,
             confidence_rating=conf_rating, # type: ignore
             remediation_effort="Medium" if sev in ["CRITICAL", "HIGH"] else "Low",
@@ -296,17 +318,19 @@ class CybersecurityAIEngine:
             model_used=analysis.model_used
         )
 
-        self._grounded_cache[fp] = grounded_response
+        if analysis.model_used != "cyber-dynamic-analyzer-v1":
+            self._grounded_cache[fp] = grounded_response
         return grounded_response
 
-    async def _analyze_with_openai(self, finding: SecurityFinding) -> FindingAnalysis:
+    async def _analyze_with_openai(self, finding: SecurityFinding, target_model: Optional[str] = None) -> FindingAnalysis:
         prompt_payload = build_isolated_prompt_payload(finding.model_dump())
+        chosen_model = target_model or os.getenv("OPENAI_MODEL", "gpt-4o-mini")
         async with httpx.AsyncClient(timeout=45.0) as client:
             resp = await client.post(
                 "https://api.openai.com/v1/chat/completions",
                 headers={"Authorization": f"Bearer {self.openai_key}"},
                 json={
-                    "model": os.getenv("OPENAI_MODEL", "gpt-4o-mini"),
+                    "model": chosen_model,
                     "messages": [
                         {"role": "system", "content": prompt_payload["system"]},
                         {"role": "user", "content": prompt_payload["user"]}
@@ -319,12 +343,12 @@ class CybersecurityAIEngine:
             content = resp.json()["choices"][0]["message"]["content"]
             parsed = clean_and_parse_json(content)
             parsed["analyzed_at"] = datetime.now(timezone.utc).isoformat()
-            parsed["model_used"] = f"openai-{resp.json().get('model', 'gpt-4o-mini')}"
+            parsed["model_used"] = f"openai-{resp.json().get('model', chosen_model)}"
             return FindingAnalysis.model_validate(parsed)
 
-    async def _analyze_with_gemini(self, finding: SecurityFinding) -> FindingAnalysis:
+    async def _analyze_with_gemini(self, finding: SecurityFinding, target_model: Optional[str] = None) -> FindingAnalysis:
         prompt_payload = build_isolated_prompt_payload(finding.model_dump())
-        primary_model = os.getenv("GEMINI_MODEL", "gemini-3.6-flash")
+        primary_model = target_model or os.getenv("GEMINI_MODEL", "gemini-3.6-flash")
         candidate_models = list(dict.fromkeys([primary_model, "gemini-3-flash-preview", "gemini-flash-latest"]))
 
         payload = {
@@ -365,8 +389,9 @@ class CybersecurityAIEngine:
         if last_err:
             raise Exception(f"Gemini API call failed: {last_err}")
 
-    async def _analyze_with_anthropic(self, finding: SecurityFinding) -> FindingAnalysis:
+    async def _analyze_with_anthropic(self, finding: SecurityFinding, target_model: Optional[str] = None) -> FindingAnalysis:
         prompt_payload = build_isolated_prompt_payload(finding.model_dump())
+        chosen_model = target_model or os.getenv("ANTHROPIC_MODEL", "claude-3-5-sonnet-20241022")
         async with httpx.AsyncClient(timeout=45.0) as client:
             resp = await client.post(
                 "https://api.anthropic.com/v1/messages",
@@ -376,7 +401,7 @@ class CybersecurityAIEngine:
                     "content-type": "application/json"
                 },
                 json={
-                    "model": "claude-3-5-sonnet-20241022",
+                    "model": chosen_model,
                     "max_tokens": 2048,
                     "system": prompt_payload["system"],
                     "messages": [{"role": "user", "content": prompt_payload["user"]}]
@@ -386,7 +411,7 @@ class CybersecurityAIEngine:
             content = resp.json()["content"][0]["text"]
             parsed = clean_and_parse_json(content)
             parsed["analyzed_at"] = datetime.now(timezone.utc).isoformat()
-            parsed["model_used"] = "claude-3-5-sonnet"
+            parsed["model_used"] = chosen_model
             return FindingAnalysis.model_validate(parsed)
 
     async def _analyze_with_ollama(self, finding: SecurityFinding, target_model: Optional[str] = None) -> FindingAnalysis:

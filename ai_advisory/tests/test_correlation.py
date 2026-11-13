@@ -165,6 +165,59 @@ class TestFindingCorrelation(unittest.TestCase):
         self.assertTrue(len(log4j_cluster.narrative.unified_remediation_strategy) > 20)
         self.assertIn("log4j", log4j_cluster.narrative.shared_mechanism.lower())
 
+    def test_shuffled_input_tie_breaker(self):
+        """Verify representative attribute selection is deterministic when frequencies tie."""
+        findings_a = [
+            {"id": "F-1", "title": "Flaw Alpha", "category": "Category A", "severity": "HIGH", "component": "comp-z", "cve_id": "CVE-2022-0002"},
+            {"id": "F-2", "title": "Flaw Beta", "category": "Category B", "severity": "HIGH", "component": "comp-a", "cve_id": "CVE-2022-0001"}
+        ]
+        findings_b = list(reversed(findings_a))
+        report_a = self.clusterer.cluster_findings(findings_a)
+        report_b = self.clusterer.cluster_findings(findings_b)
+        self.assertEqual(len(report_a.clusters), len(report_b.clusters))
+        for ca, cb in zip(report_a.clusters, report_b.clusters):
+            self.assertEqual(ca.affected_component, cb.affected_component)
+            self.assertEqual(ca.cve_id, cb.cve_id)
+            self.assertEqual(ca.cwe_id, cb.cwe_id)
+            self.assertEqual(ca.root_cause_type, cb.root_cause_type)
+
+    def test_async_pipeline_concurrency_bounded(self):
+        """Verify async correlation concurrency is bounded and completes all enrichments."""
+        import asyncio
+        from ai_advisory.models import CorrelationNarrative
+
+        class DelayedMockNarrator:
+            def __init__(self):
+                self.active_count = 0
+                self.max_observed_concurrency = 0
+
+            async def generate_narrative(self, cluster, findings):
+                self.active_count += 1
+                if self.active_count > self.max_observed_concurrency:
+                    self.max_observed_concurrency = self.active_count
+                await asyncio.sleep(0.01)
+                self.active_count -= 1
+                return CorrelationNarrative(
+                    root_cause_summary="Shared root cause verified.",
+                    shared_mechanism="Evidence-supported shared mechanism.",
+                    blast_radius_summary="Blast radius evaluated.",
+                    unified_remediation_strategy="Apply unified remediation patch.",
+                    priority_guidance="Immediate remediation recommended."
+                )
+
+        mock_narrator = DelayedMockNarrator()
+        pipeline = CorrelationPipeline(
+            clusterer=self.clusterer,
+            narrator=mock_narrator,
+            max_concurrency=2
+        )
+        combined = list(self.mock_log4j_findings) + list(self.mock_diverse_findings)
+        report = asyncio.run(pipeline.correlate_async(combined, generate_narratives=True))
+        self.assertEqual(report.total_clusters, 4)
+        self.assertLessEqual(mock_narrator.max_observed_concurrency, 2)
+        for cl in report.clusters:
+            self.assertIsNotNone(cl.narrative)
+
 
 if __name__ == "__main__":
     unittest.main()

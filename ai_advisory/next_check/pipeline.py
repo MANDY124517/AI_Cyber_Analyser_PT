@@ -78,3 +78,4 @@ class NextCheckPipeline:
             plans=plans,
             generated_at=datetime.now(timezone.utc).isoformat()
         )
+

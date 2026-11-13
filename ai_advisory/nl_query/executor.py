@@ -66,8 +66,6 @@ class DeterministicQueryExecutor:
             val = prioritization.get("composite_risk_score") if isinstance(prioritization, dict) else getattr(prioritization, "composite_risk_score", None)
             if val is None:
                 val = finding_core.get("composite_risk_score")
-            if val is None and finding_core.get("cvss_score") is not None:
-                val = float(finding_core.get("cvss_score")) * 10.0
             return float(val) if val is not None else None
         elif f == "priority_tier":
             val = prioritization.get("priority_tier") if isinstance(prioritization, dict) else getattr(prioritization, "priority_tier", None)
@@ -81,7 +79,14 @@ class DeterministicQueryExecutor:
                 env = asset_context.get("environment")
             if not env:
                 asset_str = str(finding_core.get("asset", "")).lower()
-                env = "production" if "prod" in asset_str else ("staging" if "staging" in asset_str else "development")
+                if "prod" in asset_str:
+                    env = "production"
+                elif "stage" in asset_str or "staging" in asset_str:
+                    env = "staging"
+                elif "dev" in asset_str or "development" in asset_str:
+                    env = "development"
+                else:
+                    env = "unknown"
             return str(env).lower()
 
         return finding_core.get(field)
@@ -97,13 +102,23 @@ class DeterministicQueryExecutor:
             return False
 
         # Boolean comparison
-        if isinstance(target_val, bool) or isinstance(actual_val, bool):
+        if isinstance(actual_val, bool) or clause.field in ("cisa_kev_listed", "internet_facing"):
             actual_bool = bool(actual_val)
-            target_bool = bool(target_val)
-            if op == "EQ":
-                return actual_bool == target_bool
-            elif op == "NEQ":
-                return actual_bool != target_bool
+            if op in ("IN", "NOT_IN") and isinstance(target_val, (list, tuple)):
+                target_bools = [
+                    x if isinstance(x, bool) else (str(x).lower() in ("true", "1", "yes"))
+                    for x in target_val
+                ]
+                if op == "IN":
+                    return actual_bool in target_bools
+                elif op == "NOT_IN":
+                    return actual_bool not in target_bools
+            elif isinstance(target_val, (bool, str)):
+                target_bool = target_val if isinstance(target_val, bool) else (str(target_val).lower() in ("true", "1", "yes"))
+                if op == "EQ":
+                    return actual_bool == target_bool
+                elif op == "NEQ":
+                    return actual_bool != target_bool
             return False
 
         # Numerical comparison
@@ -166,6 +181,8 @@ class DeterministicQueryExecutor:
 
         for f in findings:
             if not query.clauses:
+                if "unsupported query" in (query.explanation or "").lower():
+                    continue
                 matched_records.append(f)
                 continue
 
@@ -179,11 +196,32 @@ class DeterministicQueryExecutor:
 
         # Sorting
         if query.sort_by:
+            tier_ranks = {
+                "P0 - Immediate Action Required": 4,
+                "P1 - High Priority Patch": 3,
+                "P2 - Scheduled Sprint Fix": 2,
+                "P3 - Informational / Risk Accepted": 1,
+            }
+            ssvc_ranks = {"ACT": 4, "ATTEND": 3, "TRACK*": 2, "TRACK_STAR": 2, "TRACK": 1}
+            sev_ranks = {"CRITICAL": 5, "HIGH": 4, "MEDIUM": 3, "LOW": 2, "INFORMATIONAL": 1}
+
             def sort_key(rec: Dict[str, Any]):
                 val = cls.resolve_field_value(rec, query.sort_by)
                 if val is None:
-                    return -1e9 if query.sort_order == "DESC" else 1e9
-                return val
+                    return (0, 0.0 if isinstance(query.sort_by, str) and "score" in query.sort_by else "")
+
+                if query.sort_by == "priority_tier":
+                    norm_val = tier_ranks.get(str(val), 0)
+                    return (1, norm_val)
+                elif query.sort_by == "ssvc_decision":
+                    norm_val = ssvc_ranks.get(str(val).upper(), 0)
+                    return (1, norm_val)
+                elif query.sort_by == "severity":
+                    norm_val = sev_ranks.get(str(val).upper(), 0)
+                    return (1, norm_val)
+                elif isinstance(val, (int, float)):
+                    return (1, float(val))
+                return (1, str(val))
 
             try:
                 matched_records.sort(key=sort_key, reverse=(query.sort_order == "DESC"))

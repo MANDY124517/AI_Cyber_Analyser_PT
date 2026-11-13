@@ -11,12 +11,26 @@ def _extract_field(finding: Union[Dict[str, Any], Any], field_name: str, default
 
 
 def _normalize_package_name(component_str: Optional[str]) -> Optional[str]:
-    """Extract clean base package name without version tags (e.g. 'log4j-core:2.14.1' -> 'log4j-core')."""
+    """Extract clean base package name without version tags, preserving file paths."""
     if not component_str:
         return None
     cleaned = component_str.lower().strip()
-    # Remove version delimiters like :2.14, @1.2.3, ==3.4.1, etc.
-    base = re.split(r"[:@=<>~/\\]", cleaned)[0].strip()
+    # Distinguish file paths from package coordinates
+    is_path = bool(
+        ("/" in cleaned or "\\" in cleaned)
+        and not cleaned.startswith("@")
+        and (re.search(r"\.[a-zA-Z0-9_-]+$", cleaned) or cleaned.startswith(("./", "../", "/")))
+    )
+    if is_path:
+        return cleaned.replace("\\", "/")
+
+    # Scoped package coordinate e.g. @org/pkg@1.2.3 -> @org/pkg
+    if cleaned.startswith("@") and "/" in cleaned:
+        parts = cleaned[1:].split("@", 1)
+        return "@" + parts[0]
+
+    # For valid package coordinates, remove version delimiters like :2.14, @1.2.3, ==3.4.1
+    base = re.split(r"[:@=<>~]", cleaned)[0].strip()
     return base if len(base) > 1 else cleaned
 
 
@@ -59,10 +73,15 @@ def compute_component_similarity(f1: Any, f2: Any) -> float:
 
 def compute_category_similarity(f1: Any, f2: Any) -> float:
     """Compute vulnerability category / CWE similarity."""
-    cat1 = str(_extract_field(f1, "category", "")).lower().strip()
-    cat2 = str(_extract_field(f2, "category", "")).lower().strip()
+    raw1 = _extract_field(f1, "category")
+    raw2 = _extract_field(f2, "category")
+    if raw1 is None or raw2 is None:
+        return 0.0
 
-    if not cat1 or not cat2:
+    cat1 = str(raw1).lower().strip()
+    cat2 = str(raw2).lower().strip()
+
+    if not cat1 or not cat2 or cat1 == "none" or cat2 == "none":
         return 0.0
 
     if cat1 == cat2:
@@ -89,10 +108,15 @@ def compute_category_similarity(f1: Any, f2: Any) -> float:
 
 def compute_asset_similarity(f1: Any, f2: Any) -> float:
     """Compute infrastructure proximity / asset similarity score."""
-    asset1 = str(_extract_field(f1, "asset", "")).lower().strip()
-    asset2 = str(_extract_field(f2, "asset", "")).lower().strip()
+    raw1 = _extract_field(f1, "asset")
+    raw2 = _extract_field(f2, "asset")
+    if raw1 is None or raw2 is None:
+        return 0.0
 
-    if not asset1 or not asset2:
+    asset1 = str(raw1).lower().strip()
+    asset2 = str(raw2).lower().strip()
+
+    if not asset1 or not asset2 or asset1 == "none" or asset2 == "none":
         return 0.0
 
     if asset1 == asset2:

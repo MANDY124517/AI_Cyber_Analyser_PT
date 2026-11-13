@@ -49,7 +49,7 @@ class NLQueryCompiler:
 
     def _detect_provider(self) -> str:
         provider_env = os.getenv("LLM_PROVIDER", "").lower().strip()
-        if provider_env in ["ollama", "gemini", "openai", "anthropic"]:
+        if provider_env in ["ollama", "gemini", "openai", "anthropic", "offline"]:
             return provider_env
         if self.gemini_key:
             return "gemini"
@@ -227,27 +227,31 @@ class NLQueryCompiler:
 
         # Normalize clauses
         normalized_clauses = []
-        raw_clauses = parsed.get("clauses") or []
-        if isinstance(raw_clauses, list):
-            for c in raw_clauses:
-                if not isinstance(c, dict) or "field" not in c or "value" not in c:
-                    continue
+        raw_clauses = parsed.get("clauses")
+        if raw_clauses is None:
+            raw_clauses = []
+        elif not isinstance(raw_clauses, list):
+            raise ValueError("Malformed parsed clauses from LLM: clauses is not a list")
 
-                f_raw = str(c.get("field", "")).strip().lower()
-                f_norm = field_synonyms.get(f_raw, f_raw)
+        for c in raw_clauses:
+            if not isinstance(c, dict) or "field" not in c or "value" not in c:
+                raise ValueError("Malformed clause in LLM response: missing field or value")
 
-                op_raw = str(c.get("operator", "EQ")).strip().upper()
-                op_norm = operator_synonyms.get(op_raw.lower(), op_raw)
+            f_raw = str(c.get("field", "")).strip().lower()
+            f_norm = field_synonyms.get(f_raw, f_raw)
 
-                val = c.get("value")
-                if f_norm == "severity" and isinstance(val, str):
-                    val = val.upper()
-                elif f_norm == "severity" and isinstance(val, list):
-                    val = [str(v).upper() for v in val]
-                elif f_norm == "cisa_kev_listed" and isinstance(val, str):
-                    val = val.lower() in ["true", "1", "yes"]
+            op_raw = str(c.get("operator", "EQ")).strip().upper()
+            op_norm = operator_synonyms.get(op_raw.lower(), op_raw)
 
-                normalized_clauses.append({
+            val = c.get("value")
+            if f_norm == "severity" and isinstance(val, str):
+                val = val.upper()
+            elif f_norm == "severity" and isinstance(val, list):
+                val = [str(v).upper() for v in val]
+            elif f_norm == "cisa_kev_listed" and isinstance(val, str):
+                val = val.lower() in ["true", "1", "yes"]
+
+            normalized_clauses.append({
                     "field": f_norm,
                     "operator": op_norm,
                     "value": val
@@ -304,11 +308,11 @@ class NLQueryCompiler:
             if "%" in epss_match.group(0) or val > 1.0:
                 val = val / 100.0
 
-            if op_sym in [">=", "above", "over", "higher than"]:
+            if op_sym in [">=", "at least", "greater than or equal", "higher than or equal"]:
                 operator: FilterOperator = "GTE"
-            elif op_sym in ["<=", "less than or equal"]:
+            elif op_sym in ["<=", "less than or equal", "at most"]:
                 operator = "LTE"
-            elif op_sym in ["<", "below", "less than"]:
+            elif op_sym in ["<", "below", "less than", "under"]:
                 operator = "LT"
             elif op_sym in ["=", "=="]:
                 operator = "EQ"
@@ -322,7 +326,10 @@ class NLQueryCompiler:
             explanation_parts.append("EPSS score >= 0.30 (High probability of exploitation)")
 
         # 3. CISA KEV / Weaponization extraction
-        if re.search(r"\b(cisa\s*kev|cisa-kev|kev|weaponized|in the wild|actively exploited)\b", q_lower):
+        if re.search(r"\b(not\s+in\s+(?:the\s+)?cisa\s*kev|not\s+in\s+kev|non-kev|not\s+kev|not\s+weaponized|unweaponized|not\s+actively\s+exploited|without\s+kev)\b", q_lower):
+            clauses.append(FilterClause(field="cisa_kev_listed", operator="EQ", value=False))
+            explanation_parts.append("Not listed in CISA KEV catalog")
+        elif re.search(r"\b(cisa\s*kev|cisa-kev|kev|weaponized|in the wild|actively exploited)\b", q_lower):
             clauses.append(FilterClause(field="cisa_kev_listed", operator="EQ", value=True))
             explanation_parts.append("Listed in CISA Known Exploited Vulnerabilities (KEV) catalog")
 
@@ -331,11 +338,11 @@ class NLQueryCompiler:
         if cvss_match:
             op_sym, val_str = cvss_match.groups()
             val = float(val_str)
-            if op_sym in [">=", "above", "over", "greater than"]:
+            if op_sym in [">=", "at least", "greater than or equal"]:
                 operator: FilterOperator = "GTE"
-            elif op_sym in ["<=", "less than or equal"]:
+            elif op_sym in ["<=", "less than or equal", "at most"]:
                 operator = "LTE"
-            elif op_sym in ["<", "below", "less than"]:
+            elif op_sym in ["<", "below", "less than", "under"]:
                 operator = "LT"
             elif op_sym in ["=", "=="]:
                 operator = "EQ"
@@ -350,11 +357,11 @@ class NLQueryCompiler:
         if risk_match:
             op_sym, val_str = risk_match.groups()
             val = float(val_str)
-            if op_sym in [">=", "above", "over", "greater than"]:
+            if op_sym in [">=", "at least", "greater than or equal"]:
                 operator: FilterOperator = "GTE"
-            elif op_sym in ["<=", "less than or equal"]:
+            elif op_sym in ["<=", "less than or equal", "at most"]:
                 operator = "LTE"
-            elif op_sym in ["<", "below", "less than"]:
+            elif op_sym in ["<", "below", "less than", "under"]:
                 operator = "LT"
             elif op_sym in ["=", "=="]:
                 operator = "EQ"
@@ -405,22 +412,42 @@ class NLQueryCompiler:
             explanation_parts.append("SSVC decision is TRACK")
 
         # 8. Category & Specific Vulnerability keywords (matches data/findings.json taxonomy)
+        matched_categories = []
         if re.search(r"\b(broken\s+auth(?:entication)?|auth(?:entication)?\s+bypass|login\s+bypass)\b", q_lower):
-            clauses.append(FilterClause(field="category", operator="CONTAINS", value="Broken Authentication"))
-            explanation_parts.append("Category is Broken Authentication")
-        elif re.search(r"\b(brute\s*force|rate\s*limit(?:ing)?|credential\s*stuffing)\b", q_lower):
-            clauses.append(FilterClause(field="category", operator="CONTAINS", value="Brute Force"))
-            explanation_parts.append("Category is Brute Force / Rate Limiting")
-        elif re.search(r"\b(exposed\s*service[s]?|open\s*port[s]?|exposed\s*port[s]?|debug\s*endpoint)\b", q_lower):
-            clauses.append(FilterClause(field="category", operator="CONTAINS", value="Exposed Services"))
-            explanation_parts.append("Category is Exposed Services")
-        elif re.search(r"\b(ssl|tls|weak\s*cipher|expired\s*cert(?:ificate)?)\b", q_lower):
-            clauses.append(FilterClause(field="category", operator="CONTAINS", value="SSL/TLS"))
-            explanation_parts.append("Category is SSL/TLS Issues")
-        elif re.search(r"\b(misconfig(?:uration)?|security\s*misconfig|insecure\s*default)\b", q_lower):
-            clauses.append(FilterClause(field="category", operator="CONTAINS", value="Security Misconfiguration"))
-            explanation_parts.append("Category is Security Misconfiguration")
-        elif re.search(r"\b(command\s*injection|os\s*injection)\b", q_lower):
+            matched_categories.append("Broken Authentication")
+        if re.search(r"\b(brute\s*force|rate\s*limit(?:ing)?|credential\s*stuffing)\b", q_lower):
+            matched_categories.append("Brute Force")
+        if re.search(r"\b(exposed\s*service[s]?|open\s*port[s]?|exposed\s*port[s]?|debug\s*endpoint)\b", q_lower):
+            matched_categories.append("Exposed Services")
+        if re.search(r"\b(ssl|tls|weak\s*cipher|expired\s*cert(?:ificate)?)\b", q_lower):
+            matched_categories.append("SSL/TLS")
+        if re.search(r"\b(misconfig(?:uration)?|security\s*misconfig|insecure\s*default)\b", q_lower):
+            matched_categories.append("Security Misconfiguration")
+        if re.search(r"\b(ssrf|request\s*forgery)\b", q_lower):
+            matched_categories.append("SSRF")
+        if re.search(r"\b(sql|sqli|sql\s*injection)\b", q_lower):
+            matched_categories.append("SQL Injection")
+        if re.search(r"\b(xss|cross\s*site\s*scripting)\b", q_lower):
+            matched_categories.append("XSS")
+        if re.search(r"\b(idor|bola|broken\s*object)\b", q_lower):
+            matched_categories.append("IDOR/BOLA")
+        if re.search(r"\b(secret|token|api\s*key|credential|private\s*key|aws\s*key)\b", q_lower):
+            matched_categories.append("Secret Leak")
+        if re.search(r"\b(path\s*traversal|directory\s*traversal|arbitrary\s*file)\b", q_lower):
+            matched_categories.append("Path Traversal")
+        if re.search(r"\b(deserialization|pickle|unsafe\s*object)\b", q_lower):
+            matched_categories.append("Deserialization")
+        if re.search(r"\b(supply\s*chain|vulnerable\s*package|outdated\s*package)\b", q_lower):
+            matched_categories.append("CVE")
+
+        if len(matched_categories) == 1:
+            clauses.append(FilterClause(field="category", operator="CONTAINS", value=matched_categories[0]))
+            explanation_parts.append(f"Category is {matched_categories[0]}")
+        elif len(matched_categories) > 1:
+            clauses.append(FilterClause(field="category", operator="IN", value=matched_categories))
+            explanation_parts.append(f"Category in [{', '.join(matched_categories)}]")
+
+        if re.search(r"\b(command\s*injection|os\s*injection)\b", q_lower):
             clauses.append(FilterClause(field="title", operator="CONTAINS", value="Command"))
             explanation_parts.append("Vulnerability is Command Injection")
         elif re.search(r"\b(log4j|log4shell)\b", q_lower):
@@ -429,30 +456,6 @@ class NLQueryCompiler:
         elif re.search(r"\b(rce|remote\s*code\s*execution)\b", q_lower):
             clauses.append(FilterClause(field="title", operator="CONTAINS", value="Execution"))
             explanation_parts.append("Vulnerability grants Remote Code Execution")
-        elif re.search(r"\b(ssrf|request\s*forgery)\b", q_lower):
-            clauses.append(FilterClause(field="category", operator="CONTAINS", value="SSRF"))
-            explanation_parts.append("Category is SSRF")
-        elif re.search(r"\b(sql|sqli|sql\s*injection)\b", q_lower):
-            clauses.append(FilterClause(field="category", operator="CONTAINS", value="SQL Injection"))
-            explanation_parts.append("Category is SQL Injection")
-        elif re.search(r"\b(xss|cross\s*site\s*scripting)\b", q_lower):
-            clauses.append(FilterClause(field="category", operator="CONTAINS", value="XSS"))
-            explanation_parts.append("Category is XSS")
-        elif re.search(r"\b(idor|bola|broken\s*object)\b", q_lower):
-            clauses.append(FilterClause(field="category", operator="CONTAINS", value="IDOR/BOLA"))
-            explanation_parts.append("Category is IDOR/BOLA")
-        elif re.search(r"\b(secret|token|api\s*key|credential|private\s*key|aws\s*key)\b", q_lower):
-            clauses.append(FilterClause(field="category", operator="CONTAINS", value="Secret Leak"))
-            explanation_parts.append("Category is Secret Leak")
-        elif re.search(r"\b(path\s*traversal|directory\s*traversal|arbitrary\s*file)\b", q_lower):
-            clauses.append(FilterClause(field="category", operator="CONTAINS", value="Path Traversal"))
-            explanation_parts.append("Category is Path Traversal")
-        elif re.search(r"\b(deserialization|pickle|unsafe\s*object)\b", q_lower):
-            clauses.append(FilterClause(field="category", operator="CONTAINS", value="Deserialization"))
-            explanation_parts.append("Category is Insecure Deserialization")
-        elif re.search(r"\b(supply\s*chain|vulnerable\s*package|outdated\s*package)\b", q_lower):
-            clauses.append(FilterClause(field="category", operator="CONTAINS", value="CVE"))
-            explanation_parts.append("Category is CVE / Outdated Dependencies")
 
         # 9. Asset domain keywords
         if re.search(r"\b(payment|payments|billing|checkout|stripe)\b", q_lower):
@@ -506,20 +509,40 @@ class NLQueryCompiler:
         # 12. Logical operator across distinct clauses
         # Strip intra-clause "or" phrases like "critical or high" so they do not make the overall query an OR
         q_no_intra_or = re.sub(r"\b(critical\s+(?:or|and)\s+high|high\s+(?:or|and)\s+critical)\b", "", q_lower)
-        logical_op: Literal["AND", "OR"] = "OR" if " or " in q_no_intra_or and " and " not in q_no_intra_or else "AND"
+        has_or = " or " in q_no_intra_or
+        has_and = " and " in q_no_intra_or or "with" in q_no_intra_or
+        distinct_fields = set(c.field for c in clauses)
+
+        # If query mixes required conditions with grouped OR alternatives across different fields:
+        if has_or and len(distinct_fields) >= 3:
+            return StructuredFilterQuery(
+                raw_query=q,
+                logical_operator="AND",
+                clauses=[],
+                explanation="Unsupported query: Nested Boolean groupings (combining required AND criteria with OR alternatives across multiple fields) cannot be represented in a flat filter AST.",
+                sort_by=sort_by,
+                sort_order=sort_order,
+                limit=0
+            )
+
+        logical_op: Literal["AND", "OR"] = "OR" if has_or and not has_and else "AND"
 
         if not explanation_parts:
-            # Check if this is an unfiltered listing/ranking query (e.g. "top 5 findings by risk", "show all findings")
-            if limit or sort_by or re.search(r"\b(all|findings|vulnerabilities|issues)\b", q_lower):
+            # Check if this is an explicit unfiltered listing/ranking query (e.g. "top 5 findings by risk", "show all findings")
+            clean_q = re.sub(r"^(?:show|find|list|search|get|display|view)\s+(?:me\s+)?", "", q, flags=re.IGNORECASE).strip()
+            is_explicit_all = bool(re.search(r"^(?:all\s+findings|all\s+vulnerabilities|all\s+issues|all|inventory|findings|vulnerabilities)$", clean_q.lower()))
+            if is_explicit_all or ((limit or sort_by) and not clean_q):
                 explanation = "All findings"
                 if sort_by:
                     explanation += f" sorted by {sort_by} ({sort_order})"
                 if limit:
                     explanation += f" (top {limit} results)"
             else:
-                clean_q = re.sub(r"^(?:show|find|list|search|get)\s+(?:me\s+)?(?:all\s+)?", "", q, flags=re.IGNORECASE).strip()
-                explanation = f"Keyword search for: '{clean_q or q}'"
-                clauses.append(FilterClause(field="title", operator="CONTAINS", value=clean_q or q))
+                # Remove common inventory nouns to extract actual search keyword
+                search_term = re.sub(r"\b(findings|vulnerabilities|issues)\b", "", clean_q, flags=re.IGNORECASE).strip()
+                search_term = search_term or clean_q or q
+                explanation = f"Keyword search for: '{search_term}'"
+                clauses.append(FilterClause(field="title", operator="CONTAINS", value=search_term))
         else:
             sep = " OR " if logical_op == "OR" else " AND "
             explanation = "Filter criteria: " + sep.join(explanation_parts)

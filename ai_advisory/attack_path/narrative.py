@@ -34,7 +34,7 @@ class AttackPathNarrator:
 
     def _detect_provider(self) -> str:
         provider_env = os.getenv("LLM_PROVIDER", "").lower().strip()
-        if provider_env in ["ollama", "gemini", "openai", "anthropic"]:
+        if provider_env in ["ollama", "gemini", "openai", "anthropic", "offline"]:
             return provider_env
         if self.gemini_key:
             return "gemini"
@@ -62,6 +62,11 @@ class AttackPathNarrator:
                 return await self._generate_with_openai(path, findings_context)
             except Exception as e:
                 logger.warning(f"OpenAI attack path narrative generation failed: {e}. Falling back to heuristic.")
+
+        elif self.provider == "anthropic":
+            if not self.anthropic_key:
+                raise ValueError("Anthropic provider requested but ANTHROPIC_API_KEY is not configured.")
+            return await self._generate_with_anthropic(path, findings_context)
 
         elif self.provider == "ollama":
             try:
@@ -140,6 +145,31 @@ class AttackPathNarrator:
             parsed = json.loads(content)
             return AttackPathNarrative.model_validate(self._normalize_parsed_payload(parsed))
 
+    async def _generate_with_anthropic(
+        self,
+        path: AttackPath,
+        findings_context: Dict[str, Any]
+    ) -> AttackPathNarrative:
+        user_prompt = build_attack_path_user_prompt(path, findings_context)
+        model = os.getenv("ANTHROPIC_MODEL", "claude-3-5-sonnet-20241022")
+        headers = {
+            "x-api-key": self.anthropic_key,
+            "anthropic-version": "2023-06-01",
+            "content-type": "application/json"
+        }
+        body = {
+            "model": model,
+            "max_tokens": 2048,
+            "system": SYSTEM_ATTACK_PATH_PROMPT,
+            "messages": [{"role": "user", "content": user_prompt}]
+        }
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            resp = await client.post("https://api.anthropic.com/v1/messages", json=body, headers=headers)
+            resp.raise_for_status()
+            content = resp.json()["content"][0]["text"]
+            parsed = json.loads(content)
+            return AttackPathNarrative.model_validate(self._normalize_parsed_payload(parsed))
+
     async def _generate_with_ollama(
         self,
         path: AttackPath,
@@ -181,11 +211,20 @@ class AttackPathNarrator:
         first_hop = hops[0] if hops else None
         last_hop = hops[-1] if hops else None
 
+        has_cache_hop = any(
+            "cache" in (h.asset or "").lower() or "redis" in (h.title or "").lower()
+            for h in hops[1:-1]
+        )
+
         # 1. Executive Scenario
         if "Log4j" in path.title:
+            if has_cache_hop:
+                pivot_phrase = "pivots through unprotected internal cache infrastructure, and "
+            else:
+                pivot_phrase = "and directly "
             exec_scenario = (
                 f"An external adversary leverages a remote code execution vulnerability on {first_hop.asset if first_hop else 'the perimeter'}, "
-                f"pivots through unprotected internal cache infrastructure, and exfiltrates restricted customer PII exports from {path.target_crown_jewel}."
+                f"{pivot_phrase}exfiltrates restricted customer PII exports from {path.target_crown_jewel}."
             )
         elif "SSRF" in path.title:
             exec_scenario = (

@@ -96,6 +96,7 @@ next_check_pipeline = NextCheckPipeline()
 state: Dict[str, EnrichedFinding] = {}
 correlation_clusters: Dict[str, CorrelationCluster] = {}
 latest_correlation_report: Optional[CorrelationReport] = None
+cluster_findings_snapshot: Dict[str, Dict[str, Any]] = {}
 attack_paths_store: Dict[str, AttackPath] = {}
 latest_attack_path_report: Optional[AttackPathReport] = None
 
@@ -170,6 +171,7 @@ async def get_finding(finding_id: str):
 @app.post("/api/findings/import", response_model=Dict[str, Any])
 async def import_findings(items: List[Dict[str, Any]]):
     """Import an array of raw findings or scanner output into the active session."""
+    global latest_correlation_report, latest_attack_path_report
     imported_count = 0
     errors = []
     import uuid
@@ -188,6 +190,12 @@ async def import_findings(items: List[Dict[str, Any]]):
         except Exception as e:
             errors.append(f"Item #{idx}: {str(e)}")
 
+    correlation_clusters.clear()
+    cluster_findings_snapshot.clear()
+    latest_correlation_report = None
+    attack_paths_store.clear()
+    latest_attack_path_report = None
+
     logger.info(f"Imported {imported_count} findings via API.")
     return {
         "status": "success",
@@ -199,17 +207,29 @@ async def import_findings(items: List[Dict[str, Any]]):
 @app.delete("/api/findings", response_model=Dict[str, Any])
 async def clear_all_findings():
     """Clear all active findings from memory."""
+    global latest_correlation_report, latest_attack_path_report
     count = len(state)
     state.clear()
+    correlation_clusters.clear()
+    cluster_findings_snapshot.clear()
+    latest_correlation_report = None
+    attack_paths_store.clear()
+    latest_attack_path_report = None
     logger.info(f"Cleared all {count} findings from memory.")
     return {"status": "success", "cleared": count}
 
 @app.delete("/api/findings/{finding_id}", response_model=Dict[str, Any])
 async def delete_finding(finding_id: str):
     """Delete a specific finding by ID."""
+    global latest_correlation_report, latest_attack_path_report
     fid = finding_id.upper()
     if fid in state:
         del state[fid]
+        correlation_clusters.clear()
+        cluster_findings_snapshot.clear()
+        latest_correlation_report = None
+        attack_paths_store.clear()
+        latest_attack_path_report = None
         return {"status": "success", "deleted": fid}
     raise HTTPException(status_code=404, detail=f"Finding '{finding_id}' not found")
 
@@ -374,8 +394,11 @@ async def cluster_findings(
     enrichment_map = {}
     for fid, item in state.items():
         prio = item.prioritization or {}
+        comp_score = prio.get("composite_risk_score")
+        if comp_score is None:
+            comp_score = 0.0
         enrichment_map[fid] = {
-            "composite_risk_score": prio.get("composite_risk_score"),
+            "composite_risk_score": float(comp_score),
             "ssvc_decision": prio.get("ssvc_decision"),
         }
 
@@ -384,6 +407,11 @@ async def cluster_findings(
     report = pipeline.clusterer.cluster_findings(target_findings, enrichment_map=enrichment_map)
 
     correlation_clusters.clear()
+    cluster_findings_snapshot.clear()
+    for f in target_findings:
+        fid = f.get("id") if isinstance(f, dict) else getattr(f, "id", None)
+        if fid:
+            cluster_findings_snapshot[fid] = f if isinstance(f, dict) else f.model_dump(mode="json")
     for cl in report.clusters:
         correlation_clusters[cl.cluster_id] = cl
 
@@ -406,8 +434,11 @@ async def cluster_findings_with_narrative(
     enrichment_map = {}
     for fid, item in state.items():
         prio = item.prioritization or {}
+        comp_score = prio.get("composite_risk_score")
+        if comp_score is None:
+            comp_score = 0.0
         enrichment_map[fid] = {
-            "composite_risk_score": prio.get("composite_risk_score"),
+            "composite_risk_score": float(comp_score),
             "ssvc_decision": prio.get("ssvc_decision"),
         }
 
@@ -419,6 +450,11 @@ async def cluster_findings_with_narrative(
     )
 
     correlation_clusters.clear()
+    cluster_findings_snapshot.clear()
+    for f in target_findings:
+        fid = f.get("id") if isinstance(f, dict) else getattr(f, "id", None)
+        if fid:
+            cluster_findings_snapshot[fid] = f if isinstance(f, dict) else f.model_dump(mode="json")
     for cl in report.clusters:
         correlation_clusters[cl.cluster_id] = cl
 
@@ -437,17 +473,22 @@ async def get_correlation_clusters():
     target_findings = [item.finding.model_dump() for item in state.values()]
     enrichment_map = {
         fid: {
-            "composite_risk_score": (item.prioritization or {}).get("composite_risk_score"),
+            "composite_risk_score": float((item.prioritization or {}).get("composite_risk_score") or 0.0),
             "ssvc_decision": (item.prioritization or {}).get("ssvc_decision"),
         }
         for fid, item in state.items()
     }
-    report = correlation_pipeline.correlate_sync(
+    report = await correlation_pipeline.correlate_async(
         findings=target_findings,
         enrichment_map=enrichment_map,
         generate_narratives=True
     )
     correlation_clusters.clear()
+    cluster_findings_snapshot.clear()
+    for f in target_findings:
+        fid = f.get("id") if isinstance(f, dict) else getattr(f, "id", None)
+        if fid:
+            cluster_findings_snapshot[fid] = f if isinstance(f, dict) else f.model_dump(mode="json")
     for cl in report.clusters:
         correlation_clusters[cl.cluster_id] = cl
 
@@ -463,7 +504,12 @@ async def get_correlation_cluster(cluster_id: str):
         raise HTTPException(status_code=404, detail=f"Correlation cluster '{cluster_id}' not found")
     
     cl = correlation_clusters[cid]
-    member_records = [state[fid].model_dump(mode="json") for fid in cl.finding_ids if fid in state]
+    member_records = []
+    for fid in cl.finding_ids:
+        if fid in cluster_findings_snapshot:
+            member_records.append(cluster_findings_snapshot[fid])
+        elif fid in state:
+            member_records.append(state[fid].model_dump(mode="json"))
     return {
         "cluster": cl.model_dump(mode="json"),
         "findings": member_records
@@ -485,7 +531,7 @@ async def generate_attack_paths(
     """
     global latest_attack_path_report, attack_paths_store
 
-    target_findings = findings or [item.finding.model_dump() for item in state.values()]
+    target_findings = findings if findings is not None else [item.finding.model_dump() for item in state.values()]
     pipeline = AttackPathPipeline(findings=target_findings)
     report = await pipeline.run(generate_narratives=narrative)
 
@@ -506,7 +552,7 @@ async def get_attack_paths():
 
     target_findings = [item.finding.model_dump() for item in state.values()]
     pipeline = AttackPathPipeline(findings=target_findings)
-    report = pipeline.run_sync(generate_narratives=True)
+    report = await pipeline.run(generate_narratives=True)
 
     attack_paths_store.clear()
     for p in report.paths:
@@ -523,10 +569,10 @@ async def get_attack_path_by_id(path_id: str):
     pid = path_id.upper()
     if pid not in attack_paths_store:
         if not attack_paths_store:
-            # Generate synchronously if store is empty
+            # Generate asynchronously if store is empty
             target_findings = [item.finding.model_dump() for item in state.values()]
             pipeline = AttackPathPipeline(findings=target_findings)
-            report = pipeline.run_sync(generate_narratives=True)
+            report = await pipeline.run(generate_narratives=True)
             attack_paths_store.clear()
             for p in report.paths:
                 attack_paths_store[p.path_id] = p

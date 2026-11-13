@@ -17,10 +17,12 @@ class CorrelationPipeline:
     def __init__(
         self,
         clusterer: Optional[FindingClusterer] = None,
-        narrator: Optional[CorrelationNarrator] = None
+        narrator: Optional[CorrelationNarrator] = None,
+        max_concurrency: int = 5
     ):
         self.clusterer = clusterer or FindingClusterer(similarity_threshold=0.65)
         self.narrator = narrator or CorrelationNarrator()
+        self.max_concurrency = max(1, max_concurrency)
 
     async def correlate_async(
         self,
@@ -42,11 +44,14 @@ class CorrelationPipeline:
             if fid:
                 finding_by_id[fid] = f if isinstance(f, dict) else f.model_dump()
 
-        # 3. Generate AI Narratives for each cluster concurrently
+        # 3. Generate AI Narratives for each cluster concurrently (bounded concurrency)
+        semaphore = asyncio.Semaphore(self.max_concurrency)
+
         async def _enrich_cluster(cl: CorrelationCluster):
-            members = [finding_by_id[fid] for fid in cl.finding_ids if fid in finding_by_id]
-            narrative = await self.narrator.generate_narrative(cl, members)
-            cl.narrative = narrative
+            async with semaphore:
+                members = [finding_by_id[fid] for fid in cl.finding_ids if fid in finding_by_id]
+                narrative = await self.narrator.generate_narrative(cl, members)
+                cl.narrative = narrative
 
         await asyncio.gather(*[_enrich_cluster(cl) for cl in report.clusters])
         return report

@@ -312,8 +312,15 @@ def cmd_correlate(args):
     findings = runner.load_findings()
 
     console.print(f"\n[bold cyan]🔗 Ingested {len(findings)} findings for correlation & deduplication...[/]")
-    pipeline = CorrelationPipeline()
-    report = pipeline.correlate_sync(findings, generate_narratives=not args.no_narrative)
+    pipeline = CorrelationPipeline(provider=getattr(args, "provider", None))
+    enrichment_map = {}
+    for f in findings:
+        intel_dict, prio_dict = runner.enrich_threat_intel(f)
+        enrichment_map[f.id] = {
+            "composite_risk_score": prio_dict.get("composite_risk_score"),
+            "ssvc_decision": prio_dict.get("ssvc_decision"),
+        }
+    report = pipeline.correlate_sync(findings, enrichment_map=enrichment_map, generate_narratives=not args.no_narrative)
 
     console.print(f"\n[bold green]✅ Clustered {report.total_raw_findings} findings into {report.total_clusters} Root-Cause Groups![/]")
     console.print(f"[bold yellow]📊 Alert Noise Reduction:[/] [bold green]{report.noise_reduction_percentage}%[/]\n")
@@ -367,7 +374,7 @@ def cmd_attack_paths(args):
     raw_findings = [f.model_dump() for f in findings]
 
     console.print(f"\n[bold cyan]⚔️  Evaluating {len(findings)} findings for multi-hop attack paths & lateral pivots...[/]")
-    pipeline = AttackPathPipeline(findings=raw_findings)
+    pipeline = AttackPathPipeline(findings=raw_findings, provider=getattr(args, "provider", None))
     report = pipeline.run_sync(generate_narratives=not args.no_narrative)
 
     console.print(f"\n[bold green]✅ Discovered {report.total_paths_identified} Viable Attack Chains ({report.critical_paths_count} Critical / Crown-Jewel Compromises)[/]")
@@ -435,7 +442,7 @@ def cmd_query(args):
         })
 
     console.print(f"\n[bold cyan]🔎 Compiling & evaluating query:[/] \"[bold white]{args.query}[/]\"")
-    pipeline = NLQueryPipeline()
+    pipeline = NLQueryPipeline(provider=getattr(args, "provider", None))
     result = pipeline.run_sync(args.query, raw_findings)
 
     # Show compilation panel
@@ -505,6 +512,9 @@ def cmd_next_checks(args):
         if args.safe_only:
             plan.suggestions = [s for s in plan.suggestions if s.safety_rating == "SAFE_READ_ONLY"]
             plan.total_checks = len(plan.suggestions)
+            plan.safe_checks_count = len(plan.suggestions)
+            plan.low_impact_count = 0
+            plan.intrusive_checks_count = 0
 
         console.print(f"\n[bold cyan]🔬 Next-Check Advisory Playbook for[/] [bold white]{target.id} ({target.title})[/]")
         console.print(Panel(
@@ -549,7 +559,13 @@ def cmd_next_checks(args):
             for p in report.plans:
                 p.suggestions = [s for s in p.suggestions if s.safety_rating == "SAFE_READ_ONLY"]
                 p.total_checks = len(p.suggestions)
+                p.safe_checks_count = len(p.suggestions)
+                p.low_impact_count = 0
+                p.intrusive_checks_count = 0
             report.total_checks_generated = sum(p.total_checks for p in report.plans)
+            report.safe_read_only_count = report.total_checks_generated
+            report.low_impact_count = 0
+            report.intrusive_count = 0
 
         console.print(f"\n[bold cyan]🔬 Global Next-Check Verification Playbook ({len(findings)} Findings Evaluated)[/]")
         summary_panel = (

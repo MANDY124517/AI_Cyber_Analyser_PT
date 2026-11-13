@@ -211,6 +211,13 @@ html, body {
     display: flex;
     align-items: center;
     gap: 8px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: thin;
+}
+
+.top-actions .btn {
+    flex-shrink: 0;
 }
 
 /* ==========================================================================
@@ -747,6 +754,9 @@ html, body {
     display: flex;
     padding: 0 24px;
     gap: 4px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: thin;
 }
 
 .tab-nav-btn {
@@ -764,6 +774,7 @@ html, body {
     gap: 6px;
     cursor: pointer;
     transition: color 120ms ease-out, border-color 120ms ease-out;
+    flex-shrink: 0;
 }
 
 .tab-nav-btn:hover {

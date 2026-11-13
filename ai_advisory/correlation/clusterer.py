@@ -169,17 +169,23 @@ class FindingClusterer:
             severities.append(sev)
 
             # Check precomputed enrichment or fallback to CVSS/severity estimation
-            f_enrich = enrichment.get(fid, {})
-            risk_score = f_enrich.get("composite_risk_score")
+            f_enrich = enrichment.get(fid, {}) if isinstance(enrichment, dict) else {}
+            risk_score = f_enrich.get("composite_risk_score") if isinstance(f_enrich, dict) else None
             if risk_score is None:
                 cvss = _extract_field(f, "cvss_score")
                 if cvss is not None:
-                    risk_score = float(cvss) * 10.0
+                    try:
+                        risk_score = float(cvss) * 10.0
+                    except (ValueError, TypeError):
+                        risk_score = 0.0
                 else:
                     risk_score = 90.0 if sev == "CRITICAL" else (75.0 if sev == "HIGH" else (50.0 if sev == "MEDIUM" else 25.0))
-            composite_risks.append(float(risk_score))
+            try:
+                composite_risks.append(float(risk_score) if risk_score is not None else 0.0)
+            except (ValueError, TypeError):
+                composite_risks.append(0.0)
 
-            ssvc = f_enrich.get("ssvc_decision")
+            ssvc = f_enrich.get("ssvc_decision") if isinstance(f_enrich, dict) else None
             if ssvc is None:
                 ssvc = "ACT" if sev == "CRITICAL" else ("ATTEND" if sev == "HIGH" else "TRACK")
             ssvc_decisions.append(ssvc)
@@ -189,11 +195,18 @@ class FindingClusterer:
         max_risk = max(composite_risks) if composite_risks else 50.0
         max_ssvc = max(ssvc_decisions, key=lambda s: SSVC_ORDER.get(s, 0)) if ssvc_decisions else "TRACK"
 
-        # Most frequent CVE and Component
-        primary_cve = Counter(cves).most_common(1)[0][0] if cves else None
-        primary_component = Counter(components).most_common(1)[0][0] if components else None
-        primary_cwe = Counter(cwes).most_common(1)[0][0] if cwes else None
-        primary_category = Counter(categories).most_common(1)[0][0] if categories else "General Security"
+        # Most frequent CVE, Component, CWE, Category with deterministic tie-breaking
+        def _deterministic_most_common(items: List[str]) -> Optional[str]:
+            if not items:
+                return None
+            counts = Counter(items)
+            sorted_items = sorted(counts.items(), key=lambda kv: (-kv[1], str(kv[0])))
+            return sorted_items[0][0]
+
+        primary_cve = _deterministic_most_common(cves)
+        primary_component = _deterministic_most_common(components)
+        primary_cwe = _deterministic_most_common(cwes)
+        primary_category = _deterministic_most_common(categories) or "General Security"
 
         # Deterministic Root Cause Classification
         root_cause_type = self._classify_root_cause(

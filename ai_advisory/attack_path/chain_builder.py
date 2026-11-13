@@ -101,50 +101,191 @@ class AttackChainBuilder:
             attacker_gain=mapping.get("attacker_gain", "Expanded attack surface foothold")
         )
 
+    def _is_rce(self, f: Dict[str, Any]) -> bool:
+        title = str(f.get("title", "")).lower()
+        cat = str(f.get("category", "")).lower()
+        cve = str(f.get("cve_id", "")).lower()
+        tags = [str(t).lower() for t in f.get("metadata", {}).get("tags", [])]
+        return "rce" in title or "rce" in cat or "rce" in tags or "log4j" in title or "log4shell" in title or "cve-2021-44228" in cve or "command injection" in title
+
+    def _is_internal_pivot(self, f: Dict[str, Any]) -> bool:
+        title = str(f.get("title", "")).lower()
+        asset = str(f.get("asset", "")).lower()
+        comp = str(f.get("component", "")).lower()
+        return "redis" in title or "redis" in asset or "redis" in comp or "cache" in asset or "memcached" in title
+
+    def _is_crown_jewel(self, f: Dict[str, Any]) -> bool:
+        return self._determine_zone(f) == self.ZONE_CROWN_JEWEL
+
+    def _is_ssrf(self, f: Dict[str, Any]) -> bool:
+        title = str(f.get("title", "")).lower()
+        cat = str(f.get("category", "")).lower()
+        return "ssrf" in cat or "ssrf" in title or "request forgery" in title
+
+    def _is_idor_bola(self, f: Dict[str, Any]) -> bool:
+        title = str(f.get("title", "")).lower()
+        cat = str(f.get("category", "")).lower()
+        return "idor" in cat or "bola" in cat or "idor" in title or "bola" in title or "broken object" in title
+
+    def _is_deserialization(self, f: Dict[str, Any]) -> bool:
+        title = str(f.get("title", "")).lower()
+        cat = str(f.get("category", "")).lower()
+        return "deserialization" in cat or "pickle" in title or "unsafe object" in title
+
+    def _is_k8s_node(self, f: Dict[str, Any]) -> bool:
+        title = str(f.get("title", "")).lower()
+        asset = str(f.get("asset", "")).lower()
+        return "kubelet" in title or "kubelet" in asset or "k8s" in asset or "kubernetes" in title
+
+    def _is_secret_leak(self, f: Dict[str, Any]) -> bool:
+        title = str(f.get("title", "")).lower()
+        cat = str(f.get("category", "")).lower()
+        return "secret" in cat or "secret" in title or "credential" in title or "token" in title
+
+    def _is_xss(self, f: Dict[str, Any]) -> bool:
+        title = str(f.get("title", "")).lower()
+        cat = str(f.get("category", "")).lower()
+        return "xss" in cat or "xss" in title or "cross-site scripting" in title
+
+    def _is_cors_gateway(self, f: Dict[str, Any]) -> bool:
+        title = str(f.get("title", "")).lower()
+        cat = str(f.get("category", "")).lower()
+        return "cors" in cat or "cors" in title or "gateway" in title
+
+    def _is_tls_mitm(self, f: Dict[str, Any]) -> bool:
+        title = str(f.get("title", "")).lower()
+        cat = str(f.get("category", "")).lower()
+        return "ssl" in cat or "tls" in cat or "cipher" in title or "sniffing" in title
+
+    def _is_auth_bypass(self, f: Dict[str, Any]) -> bool:
+        title = str(f.get("title", "")).lower()
+        cat = str(f.get("category", "")).lower()
+        return "jwt" in title or "auth" in cat or "authentication" in title
+
+    def _is_transition_valid(self, f1: Dict[str, Any], f2: Dict[str, Any]) -> bool:
+        """
+        Validate whether an adversary transition between f1 and f2 is supported
+        by capability prerequisites and asset relationships.
+        """
+        asset1 = str(f1.get("asset", "")).lower()
+        asset2 = str(f2.get("asset", "")).lower()
+
+        # 1. Same asset transition: always valid foothold
+        if asset1 and asset2 and asset1 == asset2:
+            return True
+
+        # 2. Capability check: f1 must grant capability to reach downstream asset
+        has_pivot_capability = (
+            self._is_rce(f1)
+            or self._is_ssrf(f1)
+            or self._is_secret_leak(f1)
+            or self._is_deserialization(f1)
+            or self._is_tls_mitm(f1)
+            or self._is_xss(f1)
+        )
+        if not has_pivot_capability:
+            return False
+
+        # 3. Asset relationship check
+        # A) Cloud storage / crown jewel accessible via compromised credentials or outbound egress
+        if self._is_crown_jewel(f2):
+            return True
+
+        # B) Shared network domain / internal infrastructure
+        parts1 = asset1.split(".")
+        parts2 = asset2.split(".")
+        if len(parts1) >= 2 and len(parts2) >= 2 and parts1[-2:] == parts2[-2:]:
+            return True
+
+        # C) Common enterprise internal subnets/suffixes
+        is_internal1 = any(s in asset1 for s in [".internal", ".corp", ".local", "node", "service"])
+        is_internal2 = any(s in asset2 for s in [".internal", ".corp", ".local", "node", "service", "cache", "api"])
+        if is_internal1 and is_internal2:
+            return True
+
+        # D) Explicit evidence transition links
+        ev1 = str(f1.get("evidence", {})).lower()
+        if asset2 in ev1 or any(p in ev1 for p in parts2 if len(p) > 4):
+            return True
+
+        return False
+
     def _find_chain_candidates(self) -> List[List[str]]:
         """
         Identify deterministic multi-hop vulnerability chains based on
-        attack capability graphs (Ingress -> Execution/Lateral -> Crown Jewel/Impact).
+        attack capability transitions and dynamic graph traversal.
         """
         chains: List[List[str]] = []
-        ids = list(self.findings_map.keys())
 
-        # Specific pattern 1: Log4j RCE (SEC-001) -> Redis Pivot (SEC-005) -> Cloud Storage PII (SEC-004)
-        if "SEC-001" in self.findings_map and "SEC-005" in self.findings_map and "SEC-004" in self.findings_map:
-            chains.append(["SEC-001", "SEC-005", "SEC-004"])
-        elif "SEC-001" in self.findings_map and "SEC-004" in self.findings_map:
-            chains.append(["SEC-001", "SEC-004"])
+        # Capability Pattern 1: RCE -> Internal Pivot/Cache -> Crown Jewel
+        for rce_id, f_rce in self.findings_map.items():
+            if self._is_rce(f_rce):
+                for pivot_id, f_pivot in self.findings_map.items():
+                    if pivot_id != rce_id and self._is_internal_pivot(f_pivot) and self._is_transition_valid(f_rce, f_pivot):
+                        for cj_id, f_cj in self.findings_map.items():
+                            if cj_id not in (rce_id, pivot_id) and self._is_crown_jewel(f_cj) and self._is_transition_valid(f_pivot, f_cj):
+                                chains.append([rce_id, pivot_id, cj_id])
+                # Direct RCE to Crown Jewel if no intermediate pivot
+                for cj_id, f_cj in self.findings_map.items():
+                    if cj_id != rce_id and self._is_crown_jewel(f_cj) and self._is_transition_valid(f_rce, f_cj):
+                        if not any(c[0] == rce_id and c[-1] == cj_id for c in chains):
+                            chains.append([rce_id, cj_id])
 
-        # Specific pattern 2: SSRF (SEC-009) -> BOLA / IDOR Invoices (SEC-003) -> PII/Billing Tampering
-        if "SEC-009" in self.findings_map and "SEC-003" in self.findings_map:
-            chains.append(["SEC-009", "SEC-003"])
+        # Capability Pattern 2: SSRF -> BOLA / IDOR
+        for ssrf_id, f_ssrf in self.findings_map.items():
+            if self._is_ssrf(f_ssrf):
+                for idor_id, f_idor in self.findings_map.items():
+                    if idor_id != ssrf_id and self._is_idor_bola(f_idor) and self._is_transition_valid(f_ssrf, f_idor):
+                        chains.append([ssrf_id, idor_id])
 
-        # Specific pattern 3: Python Pickle RCE (SEC-014) -> Exposed Kubelet (SEC-015)
-        if "SEC-014" in self.findings_map and "SEC-015" in self.findings_map:
-            chains.append(["SEC-014", "SEC-015"])
+        # Capability Pattern 3: Deserialization RCE -> Exposed Kubelet
+        for des_id, f_des in self.findings_map.items():
+            if self._is_deserialization(f_des):
+                for k8s_id, f_k8s in self.findings_map.items():
+                    if k8s_id != des_id and self._is_k8s_node(f_k8s) and self._is_transition_valid(f_des, f_k8s):
+                        chains.append([des_id, k8s_id])
 
-        # Specific pattern 4: Secret Leak (SEC-008) -> Cloud Storage Bucket (SEC-004)
-        if "SEC-008" in self.findings_map and "SEC-004" in self.findings_map:
-            chains.append(["SEC-008", "SEC-004"])
+        # Capability Pattern 4: Secret Leak -> Cloud Storage Bucket
+        for sec_id, f_sec in self.findings_map.items():
+            if self._is_secret_leak(f_sec):
+                for cj_id, f_cj in self.findings_map.items():
+                    if cj_id != sec_id and self._is_crown_jewel(f_cj) and self._is_transition_valid(f_sec, f_cj):
+                        chains.append([sec_id, cj_id])
 
-        # Specific pattern 5: Stored XSS (SEC-002) -> Permissive CORS / API Gateway (SEC-012)
-        if "SEC-002" in self.findings_map and "SEC-012" in self.findings_map:
-            chains.append(["SEC-002", "SEC-012"])
+        # Capability Pattern 5: Stored XSS -> Permissive CORS
+        for xss_id, f_xss in self.findings_map.items():
+            if self._is_xss(f_xss):
+                for cors_id, f_cors in self.findings_map.items():
+                    if cors_id != xss_id and self._is_cors_gateway(f_cors) and self._is_transition_valid(f_xss, f_cors):
+                        chains.append([xss_id, cors_id])
 
-        # Specific pattern 6: Insecure TLS / MITM (SEC-006) -> JWT Auth Bypass (SEC-010) -> BOLA (SEC-003)
-        if "SEC-006" in self.findings_map and "SEC-010" in self.findings_map and "SEC-003" in self.findings_map:
-            chains.append(["SEC-006", "SEC-010", "SEC-003"])
+        # Capability Pattern 6: Insecure TLS -> JWT Auth Bypass -> BOLA
+        for tls_id, f_tls in self.findings_map.items():
+            if self._is_tls_mitm(f_tls):
+                for auth_id, f_auth in self.findings_map.items():
+                    if auth_id != tls_id and self._is_auth_bypass(f_auth) and self._is_transition_valid(f_tls, f_auth):
+                        for idor_id, f_idor in self.findings_map.items():
+                            if idor_id not in (tls_id, auth_id) and self._is_idor_bola(f_idor) and self._is_transition_valid(f_auth, f_idor):
+                                chains.append([tls_id, auth_id, idor_id])
 
-        # General graph discovery fallback for dynamic/custom datasets
-        if not chains:
-            chains = self._dynamic_graph_traversal()
+        # Merge discovered dynamic paths with capability chains while deduplicating
+        dynamic_paths = self._dynamic_graph_traversal()
 
-        return chains
+        seen_chains = set()
+        merged_chains: List[List[str]] = []
+        for ch in chains + dynamic_paths:
+            ch_key = tuple(ch)
+            if ch_key not in seen_chains and len(ch) >= 2:
+                seen_chains.add(ch_key)
+                merged_chains.append(ch)
+
+        return merged_chains
 
     def _dynamic_graph_traversal(self) -> List[List[str]]:
         """
         Dynamic graph traversal for arbitrary finding sets:
-        Links findings from Ingress (Zone 0) to Internal (Zone 1) to Crown Jewel (Zone 2).
+        Links findings from Ingress (Zone 0) to Internal (Zone 1) to Crown Jewel (Zone 2)
+        strictly when asset relationships and capability prerequisites validate each link.
         """
         ingress_nodes = []
         internal_nodes = []
@@ -161,16 +302,26 @@ class AttackChainBuilder:
 
         dynamic_chains = []
         for ing in ingress_nodes:
+            f_ing = self.findings_map[ing]
             for cj in crown_jewels:
+                if len(dynamic_chains) >= 5:
+                    break
                 if ing != cj:
+                    f_cj = self.findings_map[cj]
                     if internal_nodes:
                         for inter in internal_nodes:
                             if inter != ing and inter != cj:
-                                dynamic_chains.append([ing, inter, cj])
-                                break
+                                f_inter = self.findings_map[inter]
+                                if self._is_transition_valid(f_ing, f_inter) and self._is_transition_valid(f_inter, f_cj):
+                                    dynamic_chains.append([ing, inter, cj])
+                                    break
                     else:
-                        dynamic_chains.append([ing, cj])
-        return dynamic_chains[:5]
+                        if self._is_transition_valid(f_ing, f_cj):
+                            dynamic_chains.append([ing, cj])
+            if len(dynamic_chains) >= 5:
+                break
+
+        return dynamic_chains
 
     def _calculate_choke_point(self, chain: List[str]) -> Tuple[str, str, str]:
         """

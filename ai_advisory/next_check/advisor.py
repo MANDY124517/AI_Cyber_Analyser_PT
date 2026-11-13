@@ -19,13 +19,33 @@ from ai_advisory.next_check.models import (
     SafetyRating,
     NextCheckType
 )
-from ai_advisory.next_check.rule_engine import NextCheckRule
+from ai_advisory.next_check.rule_engine import NextCheckRule, extract_port_from_endpoint
 from ai_advisory.next_check.prompts import (
     SYSTEM_NEXT_CHECK_PROMPT,
     build_next_check_user_prompt
 )
 
 logger = logging.getLogger(__name__)
+
+
+def _sanitize_for_command(val: Any) -> str:
+    """Sanitize inputs inserted into command templates to prevent command injection."""
+    if val is None:
+        return ""
+    s = str(val).strip()
+    return re.sub(r"[\r\n\x00;`$|&><]", "", s)
+
+
+def _derive_id_minus_1(endpoint: str) -> str:
+    """Derive preceding ID by decrementing terminal numeric path segment in endpoint, or return explicit placeholder."""
+    if not endpoint:
+        return "{id_minus_1}"
+    clean_ep = endpoint.strip().split("?")[0].rstrip("/")
+    segments = clean_ep.split("/")
+    if segments and segments[-1].isdigit():
+        val = int(segments[-1])
+        return str(max(0, val - 1))
+    return "{id_minus_1}"
 
 
 class NextCheckAdvisor:
@@ -52,7 +72,7 @@ class NextCheckAdvisor:
 
     def _detect_provider(self) -> str:
         provider_env = os.getenv("LLM_PROVIDER", "").lower().strip()
-        if provider_env in ["ollama", "gemini", "openai", "anthropic"]:
+        if provider_env in ["ollama", "gemini", "openai", "anthropic", "offline"]:
             return provider_env
         if self.gemini_key:
             return "gemini"
@@ -79,6 +99,14 @@ class NextCheckAdvisor:
                 return await self._generate_with_openai(finding, matched_rules)
             except Exception as e:
                 logger.warning(f"OpenAI next-check generation failed: {e}. Falling back to deterministic plan.")
+
+        elif self.provider == "anthropic":
+            if not self.anthropic_key:
+                raise ValueError("Anthropic provider configured but ANTHROPIC_API_KEY is not set.")
+            try:
+                return await self._generate_with_anthropic(finding, matched_rules)
+            except Exception as e:
+                logger.warning(f"Anthropic next-check generation failed: {e}. Falling back to deterministic plan.")
 
         elif self.provider == "ollama":
             try:
@@ -119,20 +147,16 @@ class NextCheckAdvisor:
             elif "header" in evidence:
                 param = str(evidence["header"])
 
-        # 2. Port extraction
-        port = "443"
-        if isinstance(evidence, dict) and "open_ports" in evidence and evidence["open_ports"]:
-            port = str(evidence["open_ports"][0])
-        elif isinstance(evidence, dict) and "port" in evidence:
-            port = str(evidence["port"])
-        elif endpoint:
-            port_match = re.search(r"(\d{2,5})(?:/tcp|/udp)?", endpoint)
-            if port_match:
-                port = port_match.group(1)
-            elif "22" in endpoint or "ssh" in endpoint.lower():
-                port = "22"
-            elif "6379" in endpoint or "redis" in endpoint.lower():
-                port = "6379"
+        # 2. Port and open ports extraction
+        open_ports: List[int] = []
+        if isinstance(evidence, dict):
+            if "open_ports" in evidence and isinstance(evidence["open_ports"], list):
+                open_ports.extend([int(p) for p in evidence["open_ports"] if str(p).isdigit()])
+            if "port" in evidence and str(evidence["port"]).isdigit():
+                open_ports.append(int(evidence["port"]))
+        ep_port = extract_port_from_endpoint(endpoint)
+        if ep_port is not None and ep_port not in open_ports:
+            open_ports.append(ep_port)
 
         # 3. URL target formation
         clean_endpoint = endpoint.strip()
@@ -153,14 +177,35 @@ class NextCheckAdvisor:
 
         suggestions: List[NextCheckSuggestion] = []
         for idx, rule in enumerate(matched_rules, 1):
+            # Resolve port specifically for this rule
+            port = "443"
+            if ep_port is not None and (not rule.ports or ep_port in rule.ports):
+                port = str(ep_port)
+            elif rule.ports:
+                matching_port = next((p for p in open_ports if p in rule.ports), None)
+                if matching_port is not None:
+                    port = str(matching_port)
+                else:
+                    port = str(rule.ports[0])
+            elif open_ports:
+                port = str(open_ports[0])
+
+            safe_asset = _sanitize_for_command(asset)
+            safe_port = _sanitize_for_command(port)
+            safe_target_url = _sanitize_for_command(target_url)
+            safe_target_base_url = _sanitize_for_command(target_base_url)
+            safe_param = _sanitize_for_command(param)
+            safe_access_key = _sanitize_for_command(access_key)
+            id_minus_1 = _derive_id_minus_1(endpoint)
+
             cmd = rule.command_template
-            cmd = cmd.replace("{target_asset}", asset)
-            cmd = cmd.replace("{port}", port)
-            cmd = cmd.replace("{target_url}", target_url)
-            cmd = cmd.replace("{target_base_url}", target_base_url)
-            cmd = cmd.replace("{param}", param)
-            cmd = cmd.replace("{access_key}", access_key)
-            cmd = cmd.replace("{id_minus_1}", "98420")
+            cmd = cmd.replace("{target_asset}", safe_asset)
+            cmd = cmd.replace("{port}", safe_port)
+            cmd = cmd.replace("{target_url}", safe_target_url)
+            cmd = cmd.replace("{target_base_url}", safe_target_base_url)
+            cmd = cmd.replace("{param}", safe_param)
+            cmd = cmd.replace("{access_key}", safe_access_key)
+            cmd = cmd.replace("{id_minus_1}", id_minus_1)
 
             suggestions.append(
                 NextCheckSuggestion(
@@ -260,6 +305,35 @@ class NextCheckAdvisor:
             parsed = json.loads(content)
             return self._parse_and_validate(parsed, finding, matched_rules)
 
+    async def _generate_with_anthropic(
+        self,
+        finding: Any,
+        matched_rules: List[NextCheckRule]
+    ) -> FindingNextCheckPlan:
+        f_dict = finding.model_dump() if hasattr(finding, "model_dump") else dict(finding)
+        rules_data = [r.model_dump() for r in matched_rules]
+        user_prompt = build_next_check_user_prompt(f_dict, rules_data)
+        model = os.getenv("ANTHROPIC_MODEL", "claude-3-5-sonnet-20241022")
+        headers = {
+            "x-api-key": self.anthropic_key,
+            "anthropic-version": "2023-06-01",
+            "content-type": "application/json"
+        }
+        body = {
+            "model": model,
+            "max_tokens": 4096,
+            "system": SYSTEM_NEXT_CHECK_PROMPT,
+            "messages": [{"role": "user", "content": user_prompt}]
+        }
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            resp = await client.post("https://api.anthropic.com/v1/messages", json=body, headers=headers)
+            resp.raise_for_status()
+            content = resp.json()["content"][0]["text"]
+            cleaned = re.sub(r"^```json\s*", "", content.strip())
+            cleaned = re.sub(r"```$", "", cleaned.strip())
+            parsed = json.loads(cleaned)
+            return self._parse_and_validate(parsed, finding, matched_rules)
+
     async def _generate_with_ollama(
         self,
         finding: Any,
@@ -298,7 +372,7 @@ class NextCheckAdvisor:
         finding: Any,
         matched_rules: List[NextCheckRule]
     ) -> FindingNextCheckPlan:
-        """Validate LLM output and populate counts accurately."""
+        """Validate LLM output and populate counts accurately, enforcing authoritative baseline rules."""
         fid = getattr(finding, "id", "SEC-UNKNOWN")
         parsed["finding_id"] = fid
         parsed["finding_title"] = getattr(finding, "title", "Security Finding")
@@ -310,8 +384,30 @@ class NextCheckAdvisor:
             # Fallback to offline plan if LLM produced empty suggestions
             return self._generate_offline_plan(finding, matched_rules)
 
+        rule_map_by_id = {r.rule_id: r for r in matched_rules}
+        rule_map_by_title = {r.title.strip().lower(): r for r in matched_rules}
+
         valid_suggs: List[NextCheckSuggestion] = []
         for s in suggs:
+            if not isinstance(s, dict):
+                continue
+
+            matching_rule = None
+            raw_rule_id = s.get("rule_id") or s.get("check_id") or ""
+            if raw_rule_id in rule_map_by_id:
+                matching_rule = rule_map_by_id[raw_rule_id]
+            elif s.get("title", "").strip().lower() in rule_map_by_title:
+                matching_rule = rule_map_by_title[s.get("title", "").strip().lower()]
+
+            if not matching_rule:
+                continue
+
+            # Enforce authoritative metadata from baseline rule catalog
+            s["safety_rating"] = matching_rule.safety_rating
+            s["authorization_required"] = matching_rule.authorization_required
+            s["test_type"] = matching_rule.test_type
+            s["recommended_tool"] = matching_rule.recommended_tool
+            s["mitre_technique_id"] = matching_rule.mitre_technique_id
             s["prerequisite_finding_id"] = fid
             s["target_asset"] = parsed["asset"]
             try:
@@ -333,3 +429,4 @@ class NextCheckAdvisor:
         parsed["intrusive_checks_count"] = intrusive_cnt
 
         return FindingNextCheckPlan.model_validate(parsed)
+

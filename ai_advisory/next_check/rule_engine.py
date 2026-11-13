@@ -36,6 +36,36 @@ class NextCheckRule(BaseModel):
 
 
 # Authoritative Rule Catalog
+def extract_port_from_endpoint(endpoint: str) -> Optional[int]:
+    """Extract a valid TCP/UDP port (1-65535) from an endpoint string, rejecting path numbers."""
+    if not endpoint:
+        return None
+    endpoint_clean = endpoint.strip().lower()
+
+    # 1. Explicit port/protocol (e.g. "22/tcp", "80/udp")
+    proto_match = re.search(r"\b(\d{1,5})/(?:tcp|udp)\b", endpoint_clean)
+    if proto_match:
+        p = int(proto_match.group(1))
+        if 1 <= p <= 65535:
+            return p
+
+    # 2. URL with host:port (e.g. "https://example.com:8443/api" or "localhost:8080")
+    url_port_match = re.search(r"(?:https?://[^/:\s]+|[\w.-]+):(\d{1,5})(?:[/?#\s]|$)", endpoint_clean)
+    if url_port_match:
+        p = int(url_port_match.group(1))
+        if 1 <= p <= 65535:
+            return p
+
+    # 3. Standalone :PORT (e.g. ":6379")
+    colon_port_match = re.search(r"^:(\d{1,5})$", endpoint_clean)
+    if colon_port_match:
+        p = int(colon_port_match.group(1))
+        if 1 <= p <= 65535:
+            return p
+
+    return None
+
+
 STANDARD_NEXT_CHECK_RULES: List[NextCheckRule] = [
     # 1. Redis Unauthenticated Memory Inspection
     NextCheckRule(
@@ -50,7 +80,7 @@ STANDARD_NEXT_CHECK_RULES: List[NextCheckRule] = [
         command_template="redis-cli -h {target_asset} -p {port} INFO",
         expected_positive_indicator="Response includes '# Server', 'redis_version:', and connected clients count without NOAUTH error.",
         expected_negative_indicator="Response returns '(error) NOAUTH Authentication required.' or connection refused.",
-        categories=["EXPOSED SERVICES", "DATABASE", "REDIS"],
+        categories=["REDIS", "IN-MEMORY CACHE"],
         ports=[6379, 16379],
         keywords=["redis", "memcached", "cache"]
     ),
@@ -68,7 +98,7 @@ STANDARD_NEXT_CHECK_RULES: List[NextCheckRule] = [
         command_template="redis-cli -h {target_asset} -p {port} CONFIG GET dir",
         expected_positive_indicator="Returns current working directory (e.g., /var/lib/redis or /root/.ssh) confirming CONFIG privileges.",
         expected_negative_indicator="Returns '(error) ERR unknown command' or '(error) NOAUTH'.",
-        categories=["EXPOSED SERVICES", "DATABASE", "REDIS"],
+        categories=["REDIS", "IN-MEMORY CACHE"],
         ports=[6379, 16379],
         keywords=["redis", "config", "unauthenticated"]
     ),
@@ -243,25 +273,43 @@ STANDARD_NEXT_CHECK_RULES: List[NextCheckRule] = [
         keywords=["idor", "sequential", "integer id", "increment"]
     ),
 
-    # 13. SSL/TLS & Deprecated SSH Cipher Enumeration
+    # 13. Deprecated SSH Cipher Enumeration
     NextCheckRule(
         rule_id="RULE-NC-SSH-CIPHER",
-        title="SSH / TLS Cryptographic Cipher Suite Audit",
+        title="SSH Cryptographic Cipher Suite & Algorithm Audit",
         test_type="PASSIVE_INSPECTION",
         safety_rating="SAFE_READ_ONLY",
         authorization_required=False,
         mitre_technique_id="T1040 - Network Sniffing",
-        rationale="Identify deprecated ciphers (3DES, RC4, CBC mode) vulnerable to Terrapin (CVE-2023-48795) or plaintext recovery.",
+        rationale="Identify deprecated SSH ciphers (3DES, RC4, CBC mode) vulnerable to Terrapin (CVE-2023-48795) or plaintext recovery.",
         recommended_tool="nmap",
         command_template="nmap -p {port} --script ssh2-enum-algos {target_asset}",
         expected_positive_indicator="Scan output lists 'arcfour', '3des-cbc', or vulnerable chacha20-poly1305@openssh.com algorithms.",
         expected_negative_indicator="Only modern AES-GCM and Curve25519 algorithms offered by server.",
-        categories=["SSL/TLS ISSUES", "CRYPTOGRAPHY", "SSH"],
-        ports=[22, 443, 8443],
-        keywords=["ssh", "cipher", "tls", "ssl", "terrapin", "openssh"]
+        categories=["SSH", "CRYPTOGRAPHY"],
+        ports=[22, 2222],
+        keywords=["ssh", "openssh", "terrapin", "ssh2"]
     ),
 
-    # 14. Stored XSS Session & Cookie Header Audit
+    # 14. TLS / SSL Cipher Suite & Protocol Audit
+    NextCheckRule(
+        rule_id="RULE-NC-TLS-CIPHER",
+        title="TLS / SSL Cryptographic Protocol & Cipher Suite Audit",
+        test_type="PASSIVE_INSPECTION",
+        safety_rating="SAFE_READ_ONLY",
+        authorization_required=False,
+        mitre_technique_id="T1040 - Network Sniffing",
+        rationale="Enumerate supported TLS protocols and ciphers to detect deprecated TLS 1.0/1.1 or weak ciphers (RC4, 3DES, CBC mode).",
+        recommended_tool="nmap",
+        command_template="nmap -p {port} --script ssl-enum-ciphers {target_asset}",
+        expected_positive_indicator="Scan output lists weak ciphers or outdated TLS 1.0/1.1 protocols with low grades.",
+        expected_negative_indicator="Only TLS 1.2 and TLS 1.3 supported with strong modern cipher suites.",
+        categories=["SSL/TLS ISSUES", "CRYPTOGRAPHY", "TLS", "SSL"],
+        ports=[443, 8443],
+        keywords=["tls", "ssl", "cipher", "cert", "certificate", "https"]
+    ),
+
+    # 15. Stored XSS Session & Cookie Header Audit
     NextCheckRule(
         rule_id="RULE-NC-XSS-COOKIES",
         title="Session Cookie Protection & CSP Defense Audit",
@@ -278,7 +326,7 @@ STANDARD_NEXT_CHECK_RULES: List[NextCheckRule] = [
         keywords=["xss", "stored xss", "reflected", "script", "cookie", "csp"]
     ),
 
-    # 15. Directory Traversal Root Boundary Test
+    # 16. Directory Traversal Root Boundary Test
     NextCheckRule(
         rule_id="RULE-NC-TRAVERSAL-PATH",
         title="Filesystem Root Boundary Traversal Probe",
@@ -295,7 +343,7 @@ STANDARD_NEXT_CHECK_RULES: List[NextCheckRule] = [
         keywords=["traversal", "path", "etc/passwd", "lfi"]
     ),
 
-    # 16. Generic Service Baseline Security Scan (Fallback)
+    # 17. Generic Service Baseline Security Scan (Fallback)
     NextCheckRule(
         rule_id="RULE-NC-GENERIC-SERVICE",
         title="Asset Service Baseline & Attack Surface Scan",
@@ -305,7 +353,7 @@ STANDARD_NEXT_CHECK_RULES: List[NextCheckRule] = [
         mitre_technique_id="T1046 - Network Service Discovery",
         rationale="Establish baseline open ports, service banners, and TLS configurations for target asset.",
         recommended_tool="nmap",
-        command_template="nmap -sV -sC -Pn -p {port} {target_asset}",
+        command_template="nmap -sV -Pn -p {port} --script banner,ssl-cert {target_asset}",
         expected_positive_indicator="Nmap output reveals open listening services, software versions, and known script vulnerabilities.",
         expected_negative_indicator="All unneeded ports closed or filtered by perimeter firewall.",
         categories=["GENERIC", "NETWORK", "BASELINE"],
@@ -354,14 +402,27 @@ class NextCheckRuleEngine:
                 ports.extend([int(p) for p in evidence["open_ports"] if str(p).isdigit()])
             if "port" in evidence and str(evidence["port"]).isdigit():
                 ports.append(int(evidence["port"]))
-        # Also extract port from endpoint e.g. "22/tcp" or ":6379"
-        port_match = re.search(r"(\d{2,5})(?:/tcp|/udp)?", endpoint_lower)
-        if port_match:
-            ports.append(int(port_match.group(1)))
+        # Also extract port from endpoint using extract_port_from_endpoint
+        ep_port = extract_port_from_endpoint(endpoint)
+        if ep_port is not None:
+            ports.append(ep_port)
 
         for rule in self.rules:
             if rule.rule_id == "RULE-NC-GENERIC-SERVICE":
                 continue  # reserve fallback
+
+            # Guard Redis rules so they are only selected when Redis-specific evidence is present
+            if rule.rule_id.startswith("RULE-NC-REDIS"):
+                has_redis = (
+                    "redis" in cat_upper.lower()
+                    or "redis" in title_lower
+                    or "redis" in comp_lower
+                    or "redis" in endpoint_lower
+                    or "redis" in evidence_str
+                    or any(p in (6379, 16379) for p in ports)
+                )
+                if not has_redis:
+                    continue
 
             score = 0
 
@@ -400,3 +461,4 @@ class NextCheckRuleEngine:
     def get_all_rules(self) -> List[NextCheckRule]:
         """Return the complete rule catalog."""
         return self.rules
+

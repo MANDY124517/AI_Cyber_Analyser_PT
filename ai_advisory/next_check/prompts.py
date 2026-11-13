@@ -84,3 +84,4 @@ def build_next_check_user_prompt(finding_dict: Dict[str, Any], rules_data: List[
         "Tailor each matched rule to the target asset, endpoint, and parameters found in the untrusted telemetry. "
         "Populate command templates with actual target URLs and endpoints. Return ONLY the JSON object conforming to the required schema."
     )
+

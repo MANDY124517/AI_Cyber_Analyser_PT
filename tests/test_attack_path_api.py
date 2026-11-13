@@ -57,6 +57,8 @@ def test_api_attack_paths_generate_with_narratives():
 
 def test_api_get_attack_paths_and_detail():
     """Verify GET /api/attack-paths and GET /api/attack-paths/{path_id}."""
+    # Ensure attack paths are generated
+    client.post("/api/attack-paths/generate?narrative=false")
     resp = client.get("/api/attack-paths")
     assert resp.status_code == 200
     data = resp.json()

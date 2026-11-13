@@ -61,3 +61,4 @@ class BatchNextCheckReport(BaseModel):
     intrusive_count: int = Field(0, description="Total intrusive checks requiring explicit human authorization")
     plans: List[FindingNextCheckPlan] = Field(default_factory=list, description="Next-check plans per finding")
     generated_at: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
+

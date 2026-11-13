@@ -169,6 +169,7 @@ const nlBannerLatency = document.getElementById('nl-banner-latency');
 const nlBannerInterpretation = document.getElementById('nl-banner-interpretation');
 const nlBannerPills = document.getElementById('nl-banner-pills');
 const btnClearNlFilter = document.getElementById('btn-clear-nl-filter');
+let nlQuerySeq = 0;
 
 const queryGuideModal = document.getElementById('query-guide-modal');
 const btnOpenQueryGuide = document.getElementById('btn-open-query-guide');
@@ -260,6 +261,9 @@ function setupEventListeners() {
             await fetch('/api/findings', { method: 'DELETE' });
             allFindings = [];
             selectedFindingId = null;
+            cachedCorrelationReport = null;
+            cachedAttackPathsReport = null;
+            cachedFindingNextCheckPlans = {};
             updateMetrics();
             renderFindingsList();
             inspectorContentEl.style.display = 'none';
@@ -395,6 +399,9 @@ function setupEventListeners() {
             if (!resp.ok) throw new Error('Failed to import findings');
             const data = await resp.json();
             
+            cachedCorrelationReport = null;
+            cachedAttackPathsReport = null;
+            cachedFindingNextCheckPlans = {};
             importModal.style.display = 'none';
             importFindingsForm.reset();
             await fetchFindings();
@@ -443,6 +450,9 @@ function setupEventListeners() {
 
             allFindings.unshift(enriched);
             selectedFindingId = enriched.finding.id;
+            cachedCorrelationReport = null;
+            cachedAttackPathsReport = null;
+            cachedFindingNextCheckPlans = {};
 
             sandboxModal.style.display = 'none';
             customFindingForm.reset();
@@ -490,6 +500,8 @@ function setupEventListeners() {
             openModal(correlationModal);
             if (!cachedCorrelationReport) {
                 runCorrelation(false);
+            } else {
+                renderCorrelationModal(cachedCorrelationReport);
             }
         });
     }
@@ -509,6 +521,8 @@ function setupEventListeners() {
             openModal(attackPathsModal);
             if (!cachedAttackPathsReport) {
                 runAttackPaths(false);
+            } else {
+                renderAttackPathsModal(cachedAttackPathsReport);
             }
         });
     }
@@ -740,6 +754,14 @@ function renderFindingsList() {
 
         return sevMatch && catMatch && searchMatch && nlMatch;
     });
+
+    if (currentFilters.nlMatchedIds !== null && Array.isArray(currentFilters.nlMatchedIds)) {
+        filtered.sort((a, b) => {
+            const idxA = currentFilters.nlMatchedIds.indexOf(a.finding.id);
+            const idxB = currentFilters.nlMatchedIds.indexOf(b.finding.id);
+            return (idxA >= 0 ? idxA : 999999) - (idxB >= 0 ? idxB : 999999);
+        });
+    }
 
     if (currentFilters.nlMatchedIds !== null) {
         queueCountText.textContent = `Showing ${filtered.length} findings (NL filtered: ${currentFilters.nlMatchedIds.length} matched)`;
@@ -1127,10 +1149,6 @@ function renderCorrelationModal(report) {
 
         const assetsChips = cl.affected_assets.map(a => `<span class="taxonomy-pill" style="font-size: 10px;">${escapeHtml(a)}</span>`).join(' ');
 
-        const findingButtons = cl.finding_ids.map(fid => {
-            return `<button class="btn btn-secondary btn-xs" style="padding: 2px 8px; font-size: 10px;" onclick="navigateToFinding('${fid}')">${fid}</button>`;
-        }).join(' ');
-
         card.innerHTML = `
             <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 8px;">
                 <div>
@@ -1151,11 +1169,24 @@ function renderCorrelationModal(report) {
                 ${assetsChips}
             </div>
             ${narrativeHtml}
-            <div style="display: flex; align-items: center; gap: 6px; margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--hairline);">
-                <span style="font-size: 11px; color: var(--text-muted);">Constituent findings:</span>
-                ${findingButtons}
-            </div>
         `;
+
+        const constituentRow = document.createElement('div');
+        constituentRow.style.cssText = 'display: flex; align-items: center; gap: 6px; margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--hairline); flex-wrap: wrap;';
+        const constLabel = document.createElement('span');
+        constLabel.style.cssText = 'font-size: 11px; color: var(--text-muted);';
+        constLabel.textContent = 'Constituent findings:';
+        constituentRow.appendChild(constLabel);
+
+        cl.finding_ids.forEach(fid => {
+            const btn = document.createElement('button');
+            btn.className = 'btn btn-secondary btn-xs';
+            btn.style.cssText = 'padding: 2px 8px; font-size: 10px;';
+            btn.textContent = fid;
+            btn.addEventListener('click', () => navigateToFinding(fid));
+            constituentRow.appendChild(btn);
+        });
+        card.appendChild(constituentRow);
 
         corrClustersContainer.appendChild(card);
     });
@@ -1183,7 +1214,17 @@ async function updateFindingClusterTab(findingId) {
         } catch (e) {}
     }
 
-    if (!cachedCorrelationReport || !cachedCorrelationReport.clusters) return;
+    if (findingId !== selectedFindingId) return;
+
+    if (!cachedCorrelationReport || !cachedCorrelationReport.clusters) {
+        if (inspClusterTypeBadge) inspClusterTypeBadge.textContent = 'PENDING';
+        inspClusterTitle.textContent = 'Cluster analysis pending. Click "Root-Cause Clusters" in header to evaluate.';
+        if (inspClusterUnifiedFix) inspClusterUnifiedFix.textContent = 'Awaiting correlation pipeline evaluation.';
+        if (inspClusterMechanism) inspClusterMechanism.textContent = 'Awaiting correlation pipeline evaluation.';
+        if (inspClusterBlastRadius) inspClusterBlastRadius.textContent = 'Awaiting correlation pipeline evaluation.';
+        if (inspClusterMembersList) inspClusterMembersList.innerHTML = '<p style="color: var(--text-muted); font-size: 11.5px;">Pending correlation evaluation.</p>';
+        return;
+    }
 
     const cluster = cachedCorrelationReport.clusters.find(cl => cl.finding_ids.includes(findingId));
     if (!cluster) {
@@ -1405,6 +1446,8 @@ async function updateFindingAttackPathTab(findingId) {
         } catch (e) {}
     }
 
+    if (findingId !== selectedFindingId) return;
+
     if (!cachedAttackPathsReport || !cachedAttackPathsReport.paths) {
         if (inspPathCountBadge) inspPathCountBadge.textContent = '0 Paths';
         inspPathStatusText.textContent = 'Attack path analysis not yet evaluated. Click "Attack paths" in the header to run.';
@@ -1491,6 +1534,8 @@ async function updateFindingNextChecksTab(findingId) {
             console.error('Failed to load next-check plan:', e);
         }
     }
+
+    if (findingId !== selectedFindingId) return;
 
     if (!plan || !plan.suggestions || plan.suggestions.length === 0) {
         if (inspNcSafeBadge) inspNcSafeBadge.textContent = '0 Safe';
@@ -1667,6 +1712,7 @@ async function executeNLQuery(queryString) {
         return;
     }
 
+    const seq = ++nlQuerySeq;
     const query = queryString.trim();
     setEngineStatus('busy', `Compiling query: "${query}"...`);
     if (btnNlQuerySubmit) {
@@ -1687,6 +1733,7 @@ async function executeNLQuery(queryString) {
         }
 
         const result = await resp.json();
+        if (seq !== nlQuerySeq) return; // Stale query response discarded
 
         // Update active filter state
         currentFilters.nlMatchedIds = result.matched_finding_ids || [];
@@ -1741,6 +1788,7 @@ async function executeNLQuery(queryString) {
 }
 
 function clearNLQueryFilter() {
+    nlQuerySeq++;
     currentFilters.nlMatchedIds = null;
     currentFilters.nlFilterAST = null;
     if (nlFilterBanner) nlFilterBanner.style.display = 'none';

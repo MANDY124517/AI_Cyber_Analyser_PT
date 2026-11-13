@@ -32,7 +32,7 @@ class CorrelationNarrator:
 
     def _detect_provider(self) -> str:
         provider_env = os.getenv("LLM_PROVIDER", "").lower().strip()
-        if provider_env in ["ollama", "gemini", "openai", "anthropic"]:
+        if provider_env in ["ollama", "gemini", "openai", "anthropic", "offline"]:
             return provider_env
         if self.gemini_key:
             return "gemini"
@@ -60,6 +60,11 @@ class CorrelationNarrator:
                 return await self._generate_with_openai(cluster, member_findings)
             except Exception as e:
                 logger.warning(f"OpenAI cluster narrative generation failed: {e}. Falling back to heuristic.")
+
+        elif self.provider == "anthropic":
+            if not self.anthropic_key:
+                raise ValueError("Anthropic provider requested but ANTHROPIC_API_KEY is not configured.")
+            return await self._generate_with_anthropic(cluster, member_findings)
 
         elif self.provider == "ollama":
             try:
@@ -125,6 +130,33 @@ class CorrelationNarrator:
             parsed = json.loads(content)
             return CorrelationNarrative.model_validate(parsed)
 
+    async def _generate_with_anthropic(
+        self,
+        cluster: CorrelationCluster,
+        member_findings: List[Dict[str, Any]]
+    ) -> CorrelationNarrative:
+        payload = build_correlation_prompt_payload(cluster.model_dump(), member_findings)
+        model = os.getenv("ANTHROPIC_MODEL", "claude-3-5-sonnet-20241022")
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            resp = await client.post(
+                "https://api.anthropic.com/v1/messages",
+                headers={
+                    "x-api-key": self.anthropic_key,
+                    "anthropic-version": "2023-06-01",
+                    "content-type": "application/json"
+                },
+                json={
+                    "model": model,
+                    "max_tokens": 2048,
+                    "system": payload["system"],
+                    "messages": [{"role": "user", "content": payload["user"]}]
+                }
+            )
+            resp.raise_for_status()
+            content = resp.json()["content"][0]["text"]
+            parsed = json.loads(content)
+            return CorrelationNarrative.model_validate(parsed)
+
     async def _generate_with_ollama(
         self,
         cluster: CorrelationCluster,
@@ -171,16 +203,16 @@ class CorrelationNarrator:
                 f"'{comp}' ({cve}), propagating the identical exploit primitive across {assets_count} targets."
             )
             shared_mech = (
-                f"A common container base image, shared parent POM/requirements file, or centralized build pipeline "
-                f"distributed the vulnerable {comp} dependency across {assets_preview}."
+                f"Potential shared deployment artifact, parent dependency manifest, or build pipeline may distribute "
+                f"the vulnerable {comp} dependency across {assets_preview} (unverified hypothesis pending pipeline audit)."
             )
             blast_radius = (
                 f"{assets_count} service instances exposed. If an attacker leverages this flaw on any single instance, "
                 f"identical privilege levels and trust boundaries across the fleet are vulnerable to lateral pivot."
             )
             unified_fix = (
-                f"Patch '{comp}' once in the centralized upstream repository or base Dockerfile and trigger an automated "
-                f"rolling pipeline redeploy. This eliminates all {cluster.total_findings} alerts simultaneously."
+                f"Upgrade '{comp}' across affected configurations in {assets_preview} to address the "
+                f"{cluster.total_findings} identified finding(s), and verify builds across the affected components."
             )
             priority = (
                 "P0 Emergency Base Image Hotfix" if cluster.max_severity == "CRITICAL"
