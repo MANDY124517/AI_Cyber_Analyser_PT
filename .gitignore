@@ -3,7 +3,8 @@
 # ==============================================================================
 
 # Documentation & Internal Design Artifacts
-docs/
+docs/*
+!docs/*.md
 *.pdf
 *.drawio
 
