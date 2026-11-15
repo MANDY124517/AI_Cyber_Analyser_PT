@@ -1797,4 +1797,224 @@ function clearNLQueryFilter() {
     setEngineStatus('idle', 'Pipeline ready');
 }
 
+// =============================================================================
+// MILESTONE 5: HUMAN-IN-THE-LOOP SIGN-OFF & ENTERPRISE DISPATCH
+// =============================================================================
+const signoffModal = document.getElementById('signoff-modal');
+const btnOpenSignoff = document.getElementById('btn-open-signoff');
+const btnCloseSignoff = document.getElementById('btn-close-signoff');
+const signoffFilterState = document.getElementById('signoff-filter-state');
+const signoffItemsContainer = document.getElementById('signoff-items-container');
+const btnVerifyAudit = document.getElementById('btn-verify-audit');
+const btnRefreshSignoff = document.getElementById('btn-refresh-signoff');
+
+if (btnOpenSignoff && signoffModal) {
+    btnOpenSignoff.addEventListener('click', () => {
+        signoffModal.style.display = 'flex';
+        loadSignoffItems();
+    });
+}
+
+if (btnCloseSignoff && signoffModal) {
+    btnCloseSignoff.addEventListener('click', () => {
+        signoffModal.style.display = 'none';
+    });
+}
+
+if (signoffFilterState) {
+    signoffFilterState.addEventListener('change', () => {
+        loadSignoffItems(signoffFilterState.value);
+    });
+}
+
+if (btnRefreshSignoff) {
+    btnRefreshSignoff.addEventListener('click', () => {
+        loadSignoffItems(signoffFilterState ? signoffFilterState.value : '');
+    });
+}
+
+if (btnVerifyAudit) {
+    btnVerifyAudit.addEventListener('click', async () => {
+        try {
+            const resp = await fetch('/api/advisory/signoff/audit-trail');
+            const data = await resp.json();
+            if (data.integrity_verified) {
+                alert(`✔ Cryptographic Audit Trail Verified!\nTotal Chained Events: ${data.total_events}\nSHA-256 Hash Chain: Valid`);
+            } else {
+                alert(`✘ Audit Trail Tampering Detected!\nReason: ${data.integrity_error}`);
+            }
+        } catch (e) {
+            alert(`Audit verification failed: ${e.message}`);
+        }
+    });
+}
+
+async function loadSignoffItems(stateFilter = 'PENDING_REVIEW') {
+    if (!signoffItemsContainer) return;
+    signoffItemsContainer.innerHTML = '<p style="color: var(--text-muted); font-size: 12px;">Loading review records...</p>';
+
+    try {
+        const url = stateFilter ? `/api/advisory/signoff/items?state=${encodeURIComponent(stateFilter)}` : '/api/advisory/signoff/items';
+        const resp = await fetch(url);
+        if (!resp.ok) throw new Error('Failed to fetch signoff items');
+        const data = await resp.json();
+
+        renderSignoffItems(data.items || []);
+    } catch (e) {
+        signoffItemsContainer.innerHTML = `<p style="color: var(--status-critical-text); font-size: 12px;">Error: ${e.message}</p>`;
+    }
+}
+
+function renderSignoffItems(items) {
+    if (!signoffItemsContainer) return;
+    signoffItemsContainer.innerHTML = '';
+
+    if (!items || items.length === 0) {
+        signoffItemsContainer.innerHTML = '<p style="color: var(--text-muted); font-size: 12px;">No signoff items matching current filter.</p>';
+        return;
+    }
+
+    items.forEach(item => {
+        const card = document.createElement('div');
+        card.style.cssText = 'background: var(--surface-card); border: 1px solid var(--hairline); border-radius: var(--radius-card); padding: 14px; display: flex; flex-direction: column; gap: 10px;';
+
+        const stateColorMap = {
+            'APPROVED': 'var(--status-low-text)',
+            'PENDING_REVIEW': 'var(--status-medium-text)',
+            'REJECTED': 'var(--status-critical-text)',
+            'DISPATCHED': 'var(--color-brand)',
+            'DRAFT': 'var(--text-muted)'
+        };
+        const stateColor = stateColorMap[item.current_state] || 'var(--text-muted)';
+        const editRatioStr = item.edit_distance_ratio !== null ? (item.edit_distance_ratio * 100).toFixed(0) + '%' : '100% (Verbatim)';
+
+        card.innerHTML = `
+            <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--hairline); padding-bottom: 8px;">
+                <div style="display: flex; align-items: center; gap: 8px;">
+                    <span style="font-family: var(--font-mono); font-size: 11px; font-weight: 600; color: var(--accent);">${escapeHtml(item.item_id)}</span>
+                    <span style="font-size: 12px; color: var(--text-muted); text-transform: uppercase;">[${escapeHtml(item.item_type)}]</span>
+                    <span style="font-weight: 500; font-size: 13px; color: var(--text-primary);">${escapeHtml(item.title)}</span>
+                </div>
+                <div style="display: flex; gap: 8px; align-items: center;">
+                    <span class="badge badge-${escapeHtml(item.severity.toLowerCase())}">${escapeHtml(item.severity)}</span>
+                    <span style="font-family: var(--font-mono); font-size: 11px; font-weight: 600; color: ${stateColor}; border: 1px solid ${stateColor}; padding: 2px 6px; border-radius: 4px;">${escapeHtml(item.current_state)}</span>
+                </div>
+            </div>
+
+            <div style="font-size: 11.5px; color: var(--text-secondary);">
+                <div><strong>Effective Remediation:</strong></div>
+                <pre style="background: var(--surface-code); padding: 8px; border-radius: 4px; font-size: 11px; margin-top: 4px; white-space: pre-wrap;">${escapeHtml(item.human_edited_remediation || item.ai_original_remediation)}</pre>
+            </div>
+
+            <div style="display: flex; justify-content: space-between; align-items: center; font-size: 11px; color: var(--text-muted); padding-top: 6px;">
+                <div>
+                    Analyst: <strong>${escapeHtml(item.analyst_id || 'Unassigned')}</strong> &bull; Edit Alignment: <strong>${editRatioStr}</strong>
+                </div>
+                <div style="display: flex; gap: 6px;">
+                    ${item.current_state === 'PENDING_REVIEW' ? `
+                        <button class="btn btn-secondary btn-xs btn-act-approve" style="color: var(--status-low-text);">✔ Approve</button>
+                        <button class="btn btn-secondary btn-xs btn-act-reject" style="color: var(--status-critical-text);">✘ Reject</button>
+                    ` : ''}
+                    ${item.current_state === 'APPROVED' ? `
+                        <button class="btn btn-primary btn-xs btn-act-dispatch">🚀 Dispatch to Jira / GitHub</button>
+                    ` : ''}
+                    ${item.current_state === 'DISPATCHED' ? `
+                        <span style="color: var(--status-low-text); font-weight: 500;">✓ Dispatched (${item.dispatch_receipts.length} receipt(s))</span>
+                    ` : ''}
+                </div>
+            </div>
+        `;
+
+        // Wire Action Buttons
+        const btnApprove = card.querySelector('.btn-act-approve');
+        if (btnApprove) {
+            btnApprove.addEventListener('click', async () => {
+                const analyst = prompt('Enter your analyst email/handle for sign-off:', 'lead-analyst@corp.internal');
+                if (!analyst) return;
+                const notes = prompt('Enter triage notes (optional):', 'Verified against production build');
+                try {
+                    const resp = await fetch(`/api/advisory/signoff/${encodeURIComponent(item.item_id)}/transition`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            target_state: 'APPROVED',
+                            analyst_id: analyst,
+                            notes: notes || undefined
+                        })
+                    });
+                    if (!resp.ok) {
+                        const err = await resp.json();
+                        throw new Error(err.detail || 'Approval failed');
+                    }
+                    loadSignoffItems(signoffFilterState ? signoffFilterState.value : '');
+                } catch (e) {
+                    alert(`Approval failed: ${e.message}`);
+                }
+            });
+        }
+
+        const btnReject = card.querySelector('.btn-act-reject');
+        if (btnReject) {
+            btnReject.addEventListener('click', async () => {
+                const analyst = prompt('Enter your analyst email/handle:', 'lead-analyst@corp.internal');
+                if (!analyst) return;
+                const reason = prompt('Rejection Reason (FALSE_POSITIVE, DUPLICATE_REPORT, COMPENSATING_CONTROL_ACTIVE, RISK_ACCEPTED):', 'FALSE_POSITIVE');
+                if (!reason) return;
+                const notes = prompt('Enter justification notes:', 'Confirmed false positive');
+                try {
+                    const resp = await fetch(`/api/advisory/signoff/${encodeURIComponent(item.item_id)}/transition`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            target_state: 'REJECTED',
+                            analyst_id: analyst,
+                            rejection_reason: reason.trim().toUpperCase(),
+                            notes: notes || undefined
+                        })
+                    });
+                    if (!resp.ok) {
+                        const err = await resp.json();
+                        throw new Error(err.detail || 'Rejection failed');
+                    }
+                    loadSignoffItems(signoffFilterState ? signoffFilterState.value : '');
+                } catch (e) {
+                    alert(`Rejection failed: ${e.message}`);
+                }
+            });
+        }
+
+        const btnDispatch = card.querySelector('.btn-act-dispatch');
+        if (btnDispatch) {
+            btnDispatch.addEventListener('click', async () => {
+                const target = prompt('Enter target destination (JIRA, GITHUB_ISSUE, SERVICENOW, MOCK_EXPORT):', 'JIRA');
+                if (!target) return;
+                try {
+                    const resp = await fetch('/api/advisory/dispatch', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            item_id: item.item_id,
+                            target: target.trim().toUpperCase(),
+                            analyst_id: item.analyst_id || 'lead-analyst@corp.internal',
+                            dry_run: false
+                        })
+                    });
+                    if (!resp.ok) {
+                        const err = await resp.json();
+                        throw new Error(err.detail || 'Dispatch failed');
+                    }
+                    const receipt = await resp.json();
+                    alert(`🚀 Successfully dispatched to ${receipt.target}!\nExternal Ref: ${receipt.external_id}\nStatus: ${receipt.status}`);
+                    loadSignoffItems(signoffFilterState ? signoffFilterState.value : '');
+                } catch (e) {
+                    alert(`Dispatch failed: ${e.message}`);
+                }
+            });
+        }
+
+        signoffItemsContainer.appendChild(card);
+    });
+}
+
+
 

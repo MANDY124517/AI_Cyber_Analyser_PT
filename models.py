@@ -301,5 +301,14 @@ from ai_advisory.models import (
     NextCheckSuggestion,
     FindingNextCheckPlan,
     BatchNextCheckReport,
+    ReviewState,
+    DispatchTarget,
+    RejectionReason,
+    ItemType,
+    SignoffRecord,
+    DispatchReceipt,
+    AuditEvent,
+    TransitionRequest,
+    DispatchRequest,
 )
 

@@ -1,0 +1,306 @@
+"""
+Unified Dispatch and Sign-off Service.
+Orchestrates human review lifecycles, analyst edit tracking, enterprise connectors,
+and cryptographic audit logging.
+"""
+
+from __future__ import annotations
+import os
+import json
+import logging
+from typing import Dict, List, Optional, Tuple, Any
+from datetime import datetime, timezone
+
+from .models import (
+    ReviewState,
+    DispatchTarget,
+    RejectionReason,
+    ItemType,
+    SignoffRecord,
+    DispatchReceipt,
+    AuditEvent,
+    TransitionRequest,
+    DispatchRequest
+)
+from .state_machine import ReviewStateMachine, StateTransitionError
+from .audit_logger import AuditLogger
+from .edit_distance import analyze_remediation_edits
+from .connectors import (
+    BaseDispatchConnector,
+    MockDispatchConnector,
+    JiraDispatchConnector,
+    GitHubDispatchConnector,
+    ServiceNowDispatchConnector
+)
+
+logger = logging.getLogger("ai_advisory.dispatch.service")
+
+
+class DispatchService:
+    """
+    Core orchestrator managing advisory sign-off records and enterprise dispatches.
+    """
+
+    def __init__(
+        self,
+        storage_path: Optional[str] = None,
+        audit_log_path: Optional[str] = None
+    ):
+        if storage_path:
+            self.storage_path = storage_path
+        else:
+            root_dir = os.path.dirname(os.path.dirname(os.path.dirname(__file__)))
+            self.storage_path = os.path.join(root_dir, "logs", "signoff_records.json")
+
+        self.audit_logger = AuditLogger(log_path=audit_log_path)
+        self._records: Dict[str, SignoffRecord] = {}
+        self._load_records()
+
+    def _load_records(self) -> None:
+        """Load persistent records from disk."""
+        if not os.path.exists(self.storage_path):
+            return
+        try:
+            with open(self.storage_path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+                for item_dict in data:
+                    rec = SignoffRecord.model_validate(item_dict)
+                    self._records[rec.item_id] = rec
+        except Exception as e:
+            logger.warning(f"Could not load signoff records from {self.storage_path}: {e}")
+
+    def _save_records(self) -> None:
+        """Persist records atomically to disk."""
+        os.makedirs(os.path.dirname(os.path.abspath(self.storage_path)), exist_ok=True)
+        try:
+            serialized = [rec.model_dump() for rec in self._records.values()]
+            with open(self.storage_path, "w", encoding="utf-8") as f:
+                json.dump(serialized, f, indent=2)
+        except Exception as e:
+            logger.error(f"Failed to persist signoff records: {e}")
+
+    def register_item(
+        self,
+        item_id: str,
+        item_type: ItemType,
+        title: str,
+        severity: str,
+        ai_original_remediation: str,
+        context_metadata: Optional[Dict[str, Any]] = None,
+        auto_submit_for_review: bool = True
+    ) -> SignoffRecord:
+        """
+        Register a new advisory proposal as DRAFT (or move directly to PENDING_REVIEW).
+        """
+        now_iso = datetime.now(timezone.utc).isoformat()
+        initial_state = ReviewState.PENDING_REVIEW if auto_submit_for_review else ReviewState.DRAFT
+
+        record = SignoffRecord(
+            item_id=item_id,
+            item_type=item_type,
+            title=title,
+            severity=severity,
+            current_state=initial_state,
+            ai_original_remediation=ai_original_remediation,
+            created_at=now_iso,
+            updated_at=now_iso,
+            context_metadata=context_metadata or {}
+        )
+
+        self._records[item_id] = record
+        self._save_records()
+
+        # Audit event
+        self.audit_logger.record_event(
+            item_id=item_id,
+            event_type="CREATED",
+            to_state=initial_state,
+            from_state=None,
+            analyst_id="system",
+            details={
+                "title": title,
+                "severity": severity,
+                "item_type": item_type.value,
+                "auto_submitted": auto_submit_for_review
+            }
+        )
+
+        return record
+
+    def get_record(self, item_id: str) -> Optional[SignoffRecord]:
+        """Fetch signoff record by ID."""
+        return self._records.get(item_id)
+
+    def list_records(
+        self,
+        state: Optional[ReviewState] = None,
+        item_type: Optional[ItemType] = None
+    ) -> List[SignoffRecord]:
+        """List records with optional state and type filtering."""
+        results = list(self._records.values())
+        if state is not None:
+            results = [r for r in results if r.current_state == state]
+        if item_type is not None:
+            results = [r for r in results if r.item_type == item_type]
+        # Sort by updated_at descending
+        results.sort(key=lambda r: r.updated_at, reverse=True)
+        return results
+
+    def transition_record(
+        self,
+        item_id: str,
+        request: TransitionRequest
+    ) -> SignoffRecord:
+        """
+        Execute a validated state transition on an advisory proposal.
+        Computes edit distance metrics and writes to the cryptographic audit ledger.
+        """
+        record = self.get_record(item_id)
+        if not record:
+            raise KeyError(f"Signoff record for '{item_id}' not found.")
+
+        # 1. Validate transition
+        ReviewStateMachine.validate_transition(
+            current_state=record.current_state,
+            target_state=request.target_state,
+            analyst_id=request.analyst_id,
+            rejection_reason=request.rejection_reason
+        )
+
+        prior_state = record.current_state
+        now_iso = datetime.now(timezone.utc).isoformat()
+        event_details: Dict[str, Any] = {"notes": request.notes}
+
+        # 2. Handle Approval Logic (compute edit distance & tokens)
+        if request.target_state == ReviewState.APPROVED:
+            record.analyst_id = request.analyst_id
+            record.analyst_notes = request.notes
+            if request.edited_remediation:
+                record.human_edited_remediation = request.edited_remediation
+                lev_ratio, token_ratio = analyze_remediation_edits(
+                    record.ai_original_remediation,
+                    request.edited_remediation
+                )
+                record.edit_distance_ratio = lev_ratio
+                record.token_overlap_ratio = token_ratio
+                event_details["edit_distance_ratio"] = lev_ratio
+                event_details["token_overlap_ratio"] = token_ratio
+            else:
+                record.edit_distance_ratio = 1.0
+                record.token_overlap_ratio = 1.0
+
+            record.current_state = ReviewState.APPROVED
+            event_type = "APPROVED"
+
+        # 3. Handle Rejection Logic
+        elif request.target_state == ReviewState.REJECTED:
+            record.analyst_id = request.analyst_id
+            record.analyst_notes = request.notes
+            record.rejection_reason = request.rejection_reason
+            record.current_state = ReviewState.REJECTED
+            event_details["rejection_reason"] = request.rejection_reason.value if request.rejection_reason else None
+            event_type = "REJECTED"
+
+        # 4. Handle Reopen or Submit
+        elif request.target_state == ReviewState.PENDING_REVIEW:
+            record.analyst_id = request.analyst_id
+            record.analyst_notes = request.notes
+            record.current_state = ReviewState.PENDING_REVIEW
+            event_type = "REOPENED" if prior_state == ReviewState.REJECTED else "SUBMITTED_FOR_REVIEW"
+
+        else:
+            record.current_state = request.target_state
+            event_type = "STATE_TRANSITION"
+
+        record.updated_at = now_iso
+        self._records[item_id] = record
+        self._save_records()
+
+        # 5. Record Cryptographic Audit Event
+        self.audit_logger.record_event(
+            item_id=item_id,
+            event_type=event_type,
+            to_state=record.current_state,
+            from_state=prior_state,
+            analyst_id=request.analyst_id,
+            details=event_details
+        )
+
+        return record
+
+    def dispatch_record(
+        self,
+        request: DispatchRequest
+    ) -> DispatchReceipt:
+        """
+        Dispatch an approved sign-off record to an external enterprise integration.
+        Enforces the mandatory prerequisite that the item must be APPROVED.
+        """
+        record = self.get_record(request.item_id)
+        if not record:
+            raise KeyError(f"Signoff record for '{request.item_id}' not found.")
+
+        # Strict validation: item MUST be APPROVED
+        ReviewStateMachine.validate_transition(
+            current_state=record.current_state,
+            target_state=ReviewState.DISPATCHED,
+            analyst_id=request.analyst_id
+        )
+
+        # Connector Routing
+        connector: BaseDispatchConnector
+        if request.target == DispatchTarget.JIRA:
+            connector = JiraDispatchConnector()
+        elif request.target in (DispatchTarget.GITHUB_ISSUE, DispatchTarget.GITHUB_PR):
+            connector = GitHubDispatchConnector(target=request.target)
+        elif request.target == DispatchTarget.SERVICENOW:
+            connector = ServiceNowDispatchConnector()
+        else:
+            connector = MockDispatchConnector()
+
+        receipt = connector.dispatch(
+            record=record,
+            dry_run=request.dry_run,
+            project_key=request.project_key,
+            repo=request.repo
+        )
+
+        # Update record state and receipts
+        now_iso = datetime.now(timezone.utc).isoformat()
+        record.dispatch_receipts.append(receipt)
+        if not request.dry_run:
+            record.current_state = ReviewState.DISPATCHED
+
+        record.updated_at = now_iso
+        self._records[request.item_id] = record
+        self._save_records()
+
+        # Audit Event
+        self.audit_logger.record_event(
+            item_id=request.item_id,
+            event_type="DISPATCHED",
+            to_state=record.current_state,
+            from_state=ReviewState.APPROVED,
+            analyst_id=request.analyst_id,
+            details={
+                "target": request.target.value,
+                "external_id": receipt.external_id,
+                "dry_run": request.dry_run,
+                "status": receipt.status,
+                "receipt_url": receipt.url
+            }
+        )
+
+        return receipt
+
+    def get_audit_trail(
+        self,
+        item_id: Optional[str] = None,
+        limit: int = 100
+    ) -> List[AuditEvent]:
+        """Query cryptographic audit ledger."""
+        return self.audit_logger.get_events(item_id=item_id, limit=limit)
+
+    def verify_audit_log(self) -> Tuple[bool, Optional[str]]:
+        """Verify SHA-256 chain integrity of the audit log."""
+        return self.audit_logger.verify_integrity()

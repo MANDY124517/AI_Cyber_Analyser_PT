@@ -316,3 +316,18 @@ from ai_advisory.next_check.models import (
     FindingNextCheckPlan,
     BatchNextCheckReport
 )
+
+# ==============================================================================
+# Milestone 5: Human-in-the-Loop Sign-off & Enterprise Dispatch Models
+# ==============================================================================
+from ai_advisory.dispatch.models import (
+    ReviewState,
+    DispatchTarget,
+    RejectionReason,
+    ItemType,
+    SignoffRecord,
+    DispatchReceipt,
+    AuditEvent,
+    TransitionRequest,
+    DispatchRequest,
+)

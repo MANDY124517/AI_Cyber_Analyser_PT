@@ -46,6 +46,19 @@ from ai_advisory.correlation import CorrelationPipeline
 from ai_advisory.attack_path import AttackPathPipeline
 from ai_advisory.nl_query import NLQueryPipeline
 from ai_advisory.next_check import NextCheckPipeline
+from ai_advisory.dispatch import (
+    DispatchService,
+    ReviewState,
+    DispatchTarget,
+    RejectionReason,
+    ItemType,
+    SignoffRecord,
+    DispatchReceipt,
+    AuditEvent,
+    TransitionRequest,
+    DispatchRequest,
+    StateTransitionError,
+)
 from ai_advisory.models import (
     CorrelationReport, CorrelationCluster, AttackPathReport, AttackPath,
     StructuredFilterQuery, NLQueryResult, FindingNextCheckPlan, BatchNextCheckReport
@@ -91,6 +104,7 @@ benchmark_runner = BenchmarkRunner()
 correlation_pipeline = CorrelationPipeline()
 nl_query_pipeline = NLQueryPipeline()
 next_check_pipeline = NextCheckPipeline()
+dispatch_service = DispatchService()
 
 # In-memory store of enriched findings for interactive updates
 state: Dict[str, EnrichedFinding] = {}
@@ -709,6 +723,161 @@ async def generate_next_checks_batch(
     except Exception as e:
         logger.error(f"Batch next-check planning failed: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=f"Batch next-check planning failed: {str(e)}")
+
+
+# ==============================================================================
+# Milestone 5: Human-in-the-Loop Sign-off & Enterprise Dispatch Endpoints
+# ==============================================================================
+def _populate_default_signoff_items():
+    """Seed signoff records from findings, clusters, and attack paths if empty."""
+    _init_default_findings()
+    if dispatch_service.list_records():
+        return
+
+    # 1. Findings
+    for fid, item in state.items():
+        remediation_text = "Apply security patch or configuration update per advisory instructions."
+        if item.analysis and item.analysis.remediation:
+            remediation_text = (
+                f"SHORT TERM:\n{item.analysis.remediation.short_term}\n\n"
+                f"LONG TERM:\n{item.analysis.remediation.long_term}\n\n"
+                f"PATCH/CONFIG CODE:\n{item.analysis.remediation.code_snippet or 'None'}"
+            )
+        dispatch_service.register_item(
+            item_id=fid,
+            item_type=ItemType.FINDING,
+            title=item.finding.title,
+            severity=item.finding.severity,
+            ai_original_remediation=remediation_text,
+            context_metadata={
+                "asset": item.finding.asset,
+                "cve_id": item.finding.cve_id,
+                "endpoint": item.finding.endpoint,
+                "category": item.finding.category,
+                "composite_risk_score": (item.prioritization or {}).get("composite_risk_score"),
+                "ssvc_decision": (item.prioritization or {}).get("ssvc_decision")
+            },
+            auto_submit_for_review=True
+        )
+
+    # 2. Clusters
+    for cid, cluster in correlation_clusters.items():
+        cluster_remediation = (
+            cluster.narrative.unified_remediation_strategy
+            if cluster.narrative else "Apply unified patch across all member services."
+        )
+        dispatch_service.register_item(
+            item_id=cid,
+            item_type=ItemType.CORRELATION_CLUSTER,
+            title=cluster.title,
+            severity=cluster.max_severity,
+            ai_original_remediation=cluster_remediation,
+            context_metadata={
+                "affected_assets": cluster.affected_assets,
+                "cve_id": cluster.cve_id,
+                "affected_component": cluster.affected_component,
+                "root_cause_type": cluster.root_cause_type,
+                "max_composite_risk": cluster.max_composite_risk,
+                "highest_ssvc_decision": cluster.highest_ssvc_decision
+            },
+            auto_submit_for_review=True
+        )
+
+    # 3. Attack Paths
+    for pid, path in attack_paths_store.items():
+        path_remediation = (
+            f"CHOKE POINT REMEDIATION ({path.choke_point_finding_id} on {path.choke_point_asset}):\n"
+            f"{path.choke_point_rationale}\n\n"
+            f"ACTION:\n"
+            f"{path.narrative.choke_point_action if path.narrative else 'Sever ingress exposure immediately.'}"
+        )
+        dispatch_service.register_item(
+            item_id=pid,
+            item_type=ItemType.ATTACK_PATH,
+            title=path.title,
+            severity="CRITICAL" if path.composite_path_score >= 80 else "HIGH",
+            ai_original_remediation=path_remediation,
+            context_metadata={
+                "target_crown_jewel": path.target_crown_jewel,
+                "choke_point_finding_id": path.choke_point_finding_id,
+                "choke_point_asset": path.choke_point_asset,
+                "choke_point_rationale": path.choke_point_rationale,
+                "composite_path_score": path.composite_path_score
+            },
+            auto_submit_for_review=True
+        )
+
+
+@app.get("/api/advisory/signoff/items")
+async def get_signoff_items(
+    state: Optional[ReviewState] = None,
+    item_type: Optional[ItemType] = None
+):
+    """List all signoff items with optional lifecycle state and type filters."""
+    _populate_default_signoff_items()
+    records = dispatch_service.list_records(state=state, item_type=item_type)
+    return {
+        "total": len(records),
+        "items": [r.model_dump() for r in records]
+    }
+
+
+@app.get("/api/advisory/signoff/audit-trail")
+async def get_audit_trail(
+    item_id: Optional[str] = Query(None, description="Filter audit events by item ID"),
+    limit: int = Query(100, ge=1, le=1000)
+):
+    """Query cryptographic audit trail with real-time SHA-256 hash chain verification."""
+    is_valid, err_msg = dispatch_service.verify_audit_log()
+    events = dispatch_service.get_audit_trail(item_id=item_id, limit=limit)
+    return {
+        "integrity_verified": is_valid,
+        "integrity_error": err_msg,
+        "total_events": len(events),
+        "events": [e.model_dump() for e in events]
+    }
+
+
+@app.get("/api/advisory/signoff/{item_id}", response_model=SignoffRecord)
+async def get_signoff_item(item_id: str):
+    """Retrieve detailed signoff record for a specific finding, cluster, or attack path."""
+    _populate_default_signoff_items()
+    rec = dispatch_service.get_record(item_id)
+    if not rec:
+        raise HTTPException(status_code=404, detail=f"Signoff item '{item_id}' not found.")
+    return rec
+
+
+@app.post("/api/advisory/signoff/{item_id}/transition", response_model=SignoffRecord)
+async def transition_signoff_item(item_id: str, req: TransitionRequest):
+    """Transition review state (e.g. approve, reject, submit) and record human edit metrics."""
+    _populate_default_signoff_items()
+    try:
+        rec = dispatch_service.transition_record(item_id=item_id, request=req)
+        return rec
+    except KeyError:
+        raise HTTPException(status_code=404, detail=f"Signoff item '{item_id}' not found.")
+    except StateTransitionError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        logger.error(f"Failed to transition signoff item '{item_id}': {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=f"Transition failed: {str(e)}")
+
+
+@app.post("/api/advisory/dispatch", response_model=DispatchReceipt)
+async def dispatch_signoff_item(req: DispatchRequest):
+    """Dispatch an approved sign-off item to Jira, GitHub, or ServiceNow."""
+    _populate_default_signoff_items()
+    try:
+        receipt = dispatch_service.dispatch_record(req)
+        return receipt
+    except KeyError:
+        raise HTTPException(status_code=404, detail=f"Signoff item '{req.item_id}' not found.")
+    except StateTransitionError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        logger.error(f"Dispatch failed for item '{req.item_id}': {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=f"Dispatch failed: {str(e)}")
 
 
 # Grounding & Schema Endpoints

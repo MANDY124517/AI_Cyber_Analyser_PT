@@ -29,6 +29,18 @@ from ai_advisory.correlation import CorrelationPipeline
 from ai_advisory.attack_path import AttackPathPipeline
 from ai_advisory.nl_query import NLQueryPipeline
 from ai_advisory.next_check import NextCheckPipeline
+from ai_advisory.dispatch import (
+    DispatchService,
+    ReviewState,
+    DispatchTarget,
+    RejectionReason,
+    ItemType,
+    SignoffRecord,
+    DispatchReceipt,
+    TransitionRequest,
+    DispatchRequest,
+    StateTransitionError,
+)
 
 console = Console(force_terminal=True, highlight=False)
 
@@ -49,6 +61,18 @@ def get_safety_style(rating: str) -> str:
     elif r == "LOW_IMPACT_PROBE":
         return "bold yellow"
     return "bold red"
+
+def get_state_style(state: str) -> str:
+    s = state.upper()
+    if s == "APPROVED":
+        return "bold green"
+    elif s == "PENDING_REVIEW":
+        return "bold yellow"
+    elif s == "REJECTED":
+        return "bold red"
+    elif s == "DISPATCHED":
+        return "bold magenta"
+    return "dim"
 
 def cmd_list(args):
     """List all findings in the dataset."""
@@ -606,6 +630,149 @@ def cmd_next_checks(args):
         console.print("[bold yellow]Please specify either --id <FINDING_ID> or --all to generate verification playbooks.[/]")
 
 
+def cmd_signoff(args):
+    """Handle human-in-the-loop sign-off operations (list, view, approve, reject, audit-verify)."""
+    service = DispatchService()
+    action = args.signoff_action
+
+    if action == "list":
+        st = ReviewState(args.state.upper()) if args.state else None
+        records = service.list_records(state=st)
+        table = Table(title="✍️ Human-in-the-Loop Sign-off Registry", show_lines=True)
+        table.add_column("Item ID", style="bold cyan", width=14)
+        table.add_column("Type", style="magenta", width=20)
+        table.add_column("Title", style="white", min_width=25)
+        table.add_column("Severity", justify="center", width=12)
+        table.add_column("State", justify="center", width=16)
+        table.add_column("Analyst", style="dim", width=20)
+        table.add_column("Edit Ratio", justify="center", width=12)
+
+        for r in records:
+            ratio_str = f"{r.edit_distance_ratio:.2f}" if r.edit_distance_ratio is not None else "-"
+            table.add_row(
+                r.item_id,
+                r.item_type.value,
+                r.title,
+                f"[{get_severity_style(r.severity)}]{r.severity}[/]",
+                f"[{get_state_style(r.current_state.value)}]{r.current_state.value}[/]",
+                r.analyst_id or "-",
+                ratio_str
+            )
+        console.print(table)
+        console.print(f"\n[bold green]Total records found:[/] {len(records)}\n")
+
+    elif action == "view":
+        rec = service.get_record(args.id)
+        if not rec:
+            console.print(f"[bold red]Signoff record for '{args.id}' not found.[/]")
+            return
+        meta_str = (
+            f"[bold white]ID:[/] [cyan]{rec.item_id}[/]  |  [bold white]Type:[/] {rec.item_type.value}  |  "
+            f"[bold white]State:[/] [{get_state_style(rec.current_state.value)}]{rec.current_state.value}[/]\n"
+            f"[bold white]Severity:[/] [{get_severity_style(rec.severity)}]{rec.severity}[/]  |  "
+            f"[bold white]Analyst:[/] {rec.analyst_id or 'None'}  |  [bold white]Updated:[/] {rec.updated_at}\n"
+            f"[bold white]Edit Similarity Ratio:[/] {rec.edit_distance_ratio if rec.edit_distance_ratio is not None else '1.0 (unmodified)'}\n"
+            f"[bold white]Analyst Notes:[/] {rec.analyst_notes or 'None'}"
+        )
+        if rec.rejection_reason:
+            meta_str += f"\n[bold red]Rejection Reason:[/] {rec.rejection_reason.value}"
+
+        console.print(Panel(meta_str, title=f"📋 Sign-Off Record: {rec.title}", border_style="cyan"))
+
+        console.print("\n[bold yellow]🤖 Original AI Remediation Proposal:[/]")
+        console.print(Panel(rec.ai_original_remediation, border_style="dim"))
+
+        if rec.human_edited_remediation:
+            console.print("\n[bold green]✍️ Human-Approved Remediation Text:[/]")
+            console.print(Panel(rec.human_edited_remediation, border_style="green"))
+
+        if rec.dispatch_receipts:
+            console.print("\n[bold magenta]🚀 Dispatch History Receipts:[/]")
+            for rc in rec.dispatch_receipts:
+                console.print(f" - [{rc.target.value}] External Key: [bold cyan]{rc.external_id}[/] | Status: {rc.status} | URL: {rc.url}")
+
+    elif action == "approve":
+        edited_text = None
+        if getattr(args, "edit_file", None):
+            with open(args.edit_file, "r", encoding="utf-8") as f:
+                edited_text = f.read()
+        elif getattr(args, "edit", None):
+            edited_text = args.edit
+
+        try:
+            req = TransitionRequest(
+                target_state=ReviewState.APPROVED,
+                analyst_id=args.analyst,
+                edited_remediation=edited_text,
+                notes=args.notes
+            )
+            rec = service.transition_record(args.id, req)
+            console.print(f"\n[bold green]✔ Successfully approved {rec.item_id}![/]")
+            console.print(f"  Analyst: [cyan]{rec.analyst_id}[/]")
+            console.print(f"  State: [{get_state_style(rec.current_state.value)}]{rec.current_state.value}[/]")
+            console.print(f"  Edit Distance Ratio: [yellow]{rec.edit_distance_ratio}[/]")
+        except Exception as e:
+            console.print(f"\n[bold red]✘ Approval failed:[/] {e}")
+
+    elif action == "reject":
+        try:
+            reason = RejectionReason(args.reason.upper())
+            req = TransitionRequest(
+                target_state=ReviewState.REJECTED,
+                analyst_id=args.analyst,
+                notes=args.notes,
+                rejection_reason=reason
+            )
+            rec = service.transition_record(args.id, req)
+            console.print(f"\n[bold green]✔ Successfully rejected {rec.item_id}.[/]")
+            console.print(f"  Reason: [red]{reason.value}[/]")
+            console.print(f"  Analyst: [cyan]{rec.analyst_id}[/]")
+        except Exception as e:
+            console.print(f"\n[bold red]✘ Rejection failed:[/] {e}")
+
+    elif action == "audit-verify":
+        is_valid, err = service.verify_audit_log()
+        events = service.get_audit_trail(limit=1000)
+        if is_valid:
+            console.print(f"\n[bold green]✔ Cryptographic Audit Trail Verified (SHA-256 Hash Chain Valid).[/]")
+            console.print(f"  Total Verified Events: [cyan]{len(events)}[/]\n")
+        else:
+            console.print(f"\n[bold red]✘ Audit Trail Tampering Detected![/] Reason: {err}\n")
+
+
+def cmd_dispatch(args):
+    """Handle enterprise dispatching of approved advisory proposals."""
+    service = DispatchService()
+    try:
+        target_enum = DispatchTarget(args.target.upper())
+    except ValueError:
+        console.print(f"[bold red]Unsupported dispatch target '{args.target}'. Choices: jira, github_issue, github_pr, servicenow, mock_export[/]")
+        return
+
+    req = DispatchRequest(
+        item_id=args.id,
+        target=target_enum,
+        analyst_id=args.analyst or "security-analyst@corp.internal",
+        dry_run=args.dry_run,
+        project_key=args.project,
+        repo=args.repo
+    )
+
+    try:
+        receipt = service.dispatch_record(req)
+        status_style = "bold yellow" if receipt.status == "DRY_RUN" else "bold green"
+        console.print(f"\n[{status_style}]🚀 Dispatch Completed ({receipt.status})![/]")
+        console.print(f"  Item ID: [cyan]{args.id}[/]")
+        console.print(f"  Target: [magenta]{receipt.target.value}[/]")
+        console.print(f"  External Ref: [bold cyan]{receipt.external_id}[/]")
+        console.print(f"  Direct Link: [blue]{receipt.url or 'N/A'}[/]")
+        console.print(f"  Dispatched By: {receipt.dispatched_by} at {receipt.dispatched_at}\n")
+    except StateTransitionError as e:
+        console.print(f"\n[bold red]✘ Dispatch Refused by Safety State Machine:[/] {e}\n")
+    except Exception as e:
+        console.print(f"\n[bold red]✘ Dispatch Failed:[/] {e}\n")
+
+
 def main():
     parser = argparse.ArgumentParser(description="Cybersecurity AI Findings Analysis & Benchmark CLI")
     parser.add_argument("--data", default="data/findings.json", help="Path to findings dataset JSON")
@@ -677,6 +844,48 @@ def main():
     p_nc.add_argument("--safe-only", action="store_true", help="Filter suggestions to only SAFE_READ_ONLY checks")
     p_nc.add_argument("--export", default=None, help="Export next-check plan JSON to path")
     p_nc.set_defaults(func=cmd_next_checks)
+
+    # signoff
+    p_signoff = subparsers.add_parser("signoff", help="Human-in-the-Loop review & sign-off state machine management")
+    signoff_sub = p_signoff.add_subparsers(dest="signoff_action", required=True)
+
+    # signoff list
+    so_list = signoff_sub.add_parser("list", help="List all advisory signoff records")
+    so_list.add_argument("--state", choices=["DRAFT", "PENDING_REVIEW", "APPROVED", "REJECTED", "DISPATCHED"], help="Filter by review state")
+
+    # signoff view
+    so_view = signoff_sub.add_parser("view", help="View signoff record details and remediation diff")
+    so_view.add_argument("id", help="Item ID (e.g. SEC-001, CLU-001)")
+
+    # signoff approve
+    so_app = signoff_sub.add_parser("approve", help="Approve an advisory proposal with optional human edits")
+    so_app.add_argument("id", help="Item ID (e.g. SEC-001, CLU-001)")
+    so_app.add_argument("--analyst", required=True, help="Analyst email or SSO identity")
+    so_app.add_argument("--notes", default=None, help="Analyst triage or approval notes")
+    so_app.add_argument("--edit", default=None, help="Adjusted remediation text string")
+    so_app.add_argument("--edit-file", default=None, help="Path to text/markdown file with adjusted remediation")
+
+    # signoff reject
+    so_rej = signoff_sub.add_parser("reject", help="Reject an advisory proposal (e.g. false positive, duplicate)")
+    so_rej.add_argument("id", help="Item ID (e.g. SEC-001, CLU-001)")
+    so_rej.add_argument("--analyst", required=True, help="Analyst email or SSO identity")
+    so_rej.add_argument("--reason", required=True, choices=["FALSE_POSITIVE", "DUPLICATE_REPORT", "COMPENSATING_CONTROL_ACTIVE", "RISK_ACCEPTED", "OUT_OF_SCOPE", "OTHER"], help="Structured rejection reason")
+    so_rej.add_argument("--notes", default=None, help="Justification notes for rejection")
+
+    # signoff audit-verify
+    signoff_sub.add_parser("audit-verify", help="Cryptographically verify the SHA-256 hash chain of the audit log")
+
+    p_signoff.set_defaults(func=cmd_signoff)
+
+    # dispatch
+    p_disp = subparsers.add_parser("dispatch", help="Dispatch an approved advisory item to Jira, GitHub, or ServiceNow")
+    p_disp.add_argument("--id", required=True, help="Item ID to dispatch (must be APPROVED)")
+    p_disp.add_argument("--target", required=True, choices=["jira", "github_issue", "github_pr", "servicenow", "mock_export"], help="Destination platform")
+    p_disp.add_argument("--analyst", default="secops-analyst@corp.internal", help="Authorizing analyst identity")
+    p_disp.add_argument("--dry-run", action="store_true", help="Perform dry-run simulation without modifying external systems")
+    p_disp.add_argument("--project", default=None, help="Jira project key override (e.g. SEC)")
+    p_disp.add_argument("--repo", default=None, help="GitHub repository override (e.g. org/repo)")
+    p_disp.set_defaults(func=cmd_dispatch)
 
     args = parser.parse_args()
     args.func(args)
