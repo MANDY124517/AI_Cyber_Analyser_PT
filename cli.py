@@ -1,3 +1,5 @@
+"""Unified CLI for CyberTriage AI security finding triage, grounding, and advisory workflows."""
+
 import sys
 import os
 import json
@@ -45,6 +47,7 @@ from ai_advisory.dispatch import (
 console = Console(force_terminal=True, highlight=False)
 
 def get_severity_style(sev: str) -> str:
+    """Return Rich styling tag for a finding severity string."""
     s = sev.upper()
     if s == "CRITICAL":
         return "bold red"
@@ -55,6 +58,7 @@ def get_severity_style(sev: str) -> str:
     return "bold blue"
 
 def get_safety_style(rating: str) -> str:
+    """Return Rich styling tag for a next-check safety rating."""
     r = rating.upper()
     if r == "SAFE_READ_ONLY":
         return "bold green"
@@ -63,6 +67,7 @@ def get_safety_style(rating: str) -> str:
     return "bold red"
 
 def get_state_style(state: str) -> str:
+    """Return Rich styling tag for a sign-off review state."""
     s = state.upper()
     if s == "APPROVED":
         return "bold green"
@@ -74,7 +79,7 @@ def get_state_style(state: str) -> str:
         return "bold magenta"
     return "dim"
 
-def cmd_list(args):
+def cmd_list(args: argparse.Namespace) -> None:
     """List all findings in the dataset."""
     runner = FindingsPipelineRunner(data_path=args.data)
     findings = runner.load_findings()
@@ -100,7 +105,7 @@ def cmd_list(args):
     console.print(table)
     console.print(f"\n[bold green]Total findings loaded:[/] {len(findings)}\n")
 
-async def cmd_analyze(args):
+async def cmd_analyze(args: argparse.Namespace) -> None:
     """Analyze a single finding by ID."""
     runner = FindingsPipelineRunner(data_path=args.data, provider=args.provider)
     findings = runner.load_findings()
@@ -190,7 +195,7 @@ async def cmd_analyze(args):
             eval_text += "\n\n[bold red]Policy Violations:[/]\n" + "\n".join(f"- {v}" for v in eval_res.security_policy_violations)
         console.print(Panel(eval_text, title="🛡️ Deterministic Security Grounding Audit", border_style=eval_color))
 
-async def cmd_evaluate(args):
+async def cmd_evaluate(args: argparse.Namespace) -> None:
     """Run deterministic grounding evaluation on a finding."""
     runner = FindingsPipelineRunner(data_path=args.data, provider=args.provider)
     findings = runner.load_findings()
@@ -211,7 +216,7 @@ async def cmd_evaluate(args):
     eval_diff = evaluator.format_evaluation_diff(grounded_res.evaluation, target.id) # type: ignore
     console.print(Panel(eval_diff, title=f"Audit Results for {target.id}", border_style="cyan"))
 
-async def cmd_guardian(args):
+async def cmd_guardian(args: argparse.Namespace) -> None:
     """Run IBM Granite Guardian 3 safety, grounding, and injection audit."""
     from grounding.guardian import GraniteGuardianVerifier
     runner = FindingsPipelineRunner(data_path=args.data)
@@ -247,7 +252,7 @@ async def cmd_guardian(args):
     )
     console.print(Panel(content, title="🛡️ IBM Granite Guardian 3 Verification Report", border_style="magenta"))
 
-async def cmd_benchmark(args):
+async def cmd_benchmark(args: argparse.Namespace) -> None:
     """Execute model benchmarking suite."""
     runner = BenchmarkRunner(ollama_host=args.host)
     reporter = BenchmarkReporter()
@@ -275,7 +280,7 @@ async def cmd_benchmark(args):
 
     reporter.print_terminal_comparison(results)
 
-async def cmd_batch(args):
+async def cmd_batch(args: argparse.Namespace) -> None:
     """Run batch analysis over all findings and generate reports."""
     runner = FindingsPipelineRunner(data_path=args.data, provider=args.provider)
     findings = runner.load_findings()
@@ -330,7 +335,7 @@ async def cmd_batch(args):
             f.write(runner.export_html(report))
         console.print(f"[bold green]HTML dashboard report exported to:[/] [cyan]{path}[/]")
 
-def cmd_correlate(args):
+def cmd_correlate(args: argparse.Namespace) -> None:
     """Cluster findings by root cause and generate deduplicated AI advisory narratives."""
     runner = FindingsPipelineRunner(data_path=args.data)
     findings = runner.load_findings()
@@ -391,7 +396,7 @@ def cmd_correlate(args):
         console.print(f"\n[bold green]Exported correlation report to:[/] [cyan]{args.export}[/]")
 
 
-def cmd_attack_paths(args):
+def cmd_attack_paths(args: argparse.Namespace) -> None:
     """Analyze multi-hop attack paths, lateral movement, and deterministic choke points."""
     runner = FindingsPipelineRunner(data_path=args.data)
     findings = runner.load_findings()
@@ -452,7 +457,7 @@ def cmd_attack_paths(args):
         console.print(f"\n[bold green]Exported attack paths report to:[/] [cyan]{args.export}[/]")
 
 
-def cmd_query(args):
+def cmd_query(args: argparse.Namespace) -> None:
     """Execute a natural-language query over finding inventory."""
     runner = FindingsPipelineRunner(data_path=args.data)
     findings = runner.load_findings()
@@ -520,7 +525,7 @@ def cmd_query(args):
         console.print(f"\n[bold green]Exported query result to:[/] [cyan]{args.export}[/]")
 
 
-def cmd_next_checks(args):
+def cmd_next_checks(args: argparse.Namespace) -> None:
     """Generate advisory next-check verification playbooks for security findings."""
     runner = FindingsPipelineRunner(data_path=args.data)
     findings = runner.load_findings()
@@ -630,7 +635,7 @@ def cmd_next_checks(args):
         console.print("[bold yellow]Please specify either --id <FINDING_ID> or --all to generate verification playbooks.[/]")
 
 
-def cmd_signoff(args):
+def cmd_signoff(args: argparse.Namespace) -> None:
     """Handle human-in-the-loop sign-off operations (list, view, approve, reject, audit-verify)."""
     service = DispatchService()
     action = args.signoff_action
@@ -740,7 +745,7 @@ def cmd_signoff(args):
             console.print(f"\n[bold red]✘ Audit Trail Tampering Detected![/] Reason: {err}\n")
 
 
-def cmd_dispatch(args):
+def cmd_dispatch(args: argparse.Namespace) -> None:
     """Handle enterprise dispatching of approved advisory proposals."""
     service = DispatchService()
     try:
@@ -773,7 +778,8 @@ def cmd_dispatch(args):
         console.print(f"\n[bold red]✘ Dispatch Failed:[/] {e}\n")
 
 
-def main():
+def main() -> None:
+    """Parse CLI arguments and dispatch to the selected CyberTriage subcommand."""
     parser = argparse.ArgumentParser(description="Cybersecurity AI Findings Analysis & Benchmark CLI")
     parser.add_argument("--data", default="data/findings.json", help="Path to findings dataset JSON")
     parser.add_argument("--provider", default=None, help="LLM Provider (gemini, openai, anthropic, ollama)")

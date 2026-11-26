@@ -1,3 +1,5 @@
+"""AI Processing Engine for Security Findings with multi-backend LLM and offline heuristics."""
+
 import os
 import json
 import re
@@ -13,7 +15,7 @@ try:
 except ImportError:
     pass
 
-from models import SecurityFinding, FindingAnalysis, ImpactAnalysis, RemediationPlan
+from models import SecurityFinding, FindingAnalysis, ImpactAnalysis, RemediationPlan, Priority
 from pipeline.prompts import (
     SYSTEM_CYBER_PROMPT,
     SECURITY_GROUNDING_POLICY,
@@ -44,7 +46,8 @@ class CybersecurityAIEngine:
     Executes live local LLM inference (Ollama) and API backends with strict grounding verification.
     """
 
-    def __init__(self, provider: Optional[str] = None, guardian_model: Optional[str] = None):
+    def __init__(self, provider: Optional[str] = None, guardian_model: Optional[str] = None) -> None:
+        """Initialize the AI engine, provider keys, Ollama host, and grounding verifiers."""
         self.gemini_key = os.getenv("GEMINI_API_KEY")
         self.openai_key = os.getenv("OPENAI_API_KEY")
         self.anthropic_key = os.getenv("ANTHROPIC_API_KEY")
@@ -71,6 +74,7 @@ class CybersecurityAIEngine:
         return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
     def _detect_provider(self) -> str:
+        """Detect the active LLM backend provider from environment variables."""
         provider_env = os.getenv("LLM_PROVIDER", "").lower().strip()
         if provider_env in ["ollama", "gemini", "openai", "anthropic"]:
             return provider_env
@@ -149,14 +153,14 @@ class CybersecurityAIEngine:
             conf_reasoning = f"Assigned confidence score of {confidence_score:.2f} ({conf_rating}) because telemetry values do not provide verified anomaly detection from {finding.discovery_tool or 'scanner'}."
             verif_steps = f"Direct verification unavailable from current evidence. Perform targeted validation testing on {finding.asset}."
 
-        priority_map = {
-            "CRITICAL": "P0 - Critical",
-            "HIGH": "P1 - High",
-            "MEDIUM": "P2 - Medium",
-            "LOW": "P3 - Low",
-            "INFORMATIONAL": "P3 - Low"
+        priority_map: Dict[str, Priority] = {
+            "CRITICAL": Priority.P0,
+            "HIGH": Priority.P1,
+            "MEDIUM": Priority.P2,
+            "LOW": Priority.P3,
+            "INFORMATIONAL": Priority.P3,
         }
-        priority = priority_map.get(sev, "P2 - Medium")
+        priority: Priority = priority_map.get(sev, Priority.P2)
 
         owasp_map = {
             "XSS": "A03:2021-Injection",
@@ -188,13 +192,13 @@ class CybersecurityAIEngine:
                 code_sample_patch=f"# Remediation patch for {finding.asset}\n# 1. Update component configuration\n# 2. Enforce strict parameter validation\n# 3. Apply least-privilege access policies",
                 verification_steps=verif_steps
             ),
-            executive_summary=f"Security analysis identified a {finding.severity.lower()}-risk {finding.category} vulnerability on '{finding.asset}' requiring {priority} remediation to prevent unauthorized access.",
+            executive_summary=f"Security analysis identified a {finding.severity.lower()}-risk {finding.category} vulnerability on '{finding.asset}' requiring {priority.display_name} remediation to prevent unauthorized access.",
             developer_oriented_explanation=f"Developers should inspect the handling of endpoint '{finding.endpoint}' in '{finding.component}'. Ensure inputs are sanitized, authentication and authorization barriers are strictly enforced, and outdated dependencies are patched.",
             confidence_reasoning=conf_reasoning,
             confidence_score=confidence_score,
             confidence_rating=conf_rating, # type: ignore
             remediation_effort="Medium" if sev in ["CRITICAL", "HIGH"] else "Low",
-            suggested_priority=priority, # type: ignore
+            suggested_priority=priority,
             owasp_category=owasp,
             mitre_tactics_techniques=["T1190 - Exploit Public-Facing Application"],
             analyzed_at=datetime.now(timezone.utc).isoformat(),

@@ -4,9 +4,10 @@ Integration Tests for Milestone 4: Next-Check Advisory Scanner REST API.
 
 import pytest
 from fastapi.testclient import TestClient
+from api.auth import get_expected_api_token
 from api.server import app, next_check_pipeline
 
-client = TestClient(app)
+client = TestClient(app, headers={"Authorization": f"Bearer {get_expected_api_token()}"})
 next_check_pipeline.advisor.provider = "offline"
 
 

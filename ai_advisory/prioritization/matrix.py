@@ -1,6 +1,8 @@
+"""Deterministic SSVC risk prioritization matrix combining CVSS, EPSS, KEV, and asset exposure."""
+
 from __future__ import annotations
-from typing import Dict, Any, Optional
-from ..models import ThreatIntelData, AssetContext, PrioritizationResult
+from typing import Dict, Any, Optional, Tuple
+from ..models import ThreatIntelData, AssetContext, PrioritizationResult, Priority
 
 
 class PrioritizationEngine:
@@ -96,6 +98,7 @@ class PrioritizationEngine:
         )
 
     def _compute_impact_score(self, cvss_score: Optional[float], severity: str) -> float:
+        """Normalize CVSS or raw severity label into a 0-100 impact subscore."""
         if cvss_score is not None and cvss_score > 0.0:
             return round(cvss_score * 10.0, 1)
 
@@ -151,6 +154,7 @@ class PrioritizationEngine:
         return 20.0, "LOW_UNLIKELY"
 
     def _compute_exposure_score(self, asset: AssetContext) -> float:
+        """Calculate asset exposure subscore from internet reachability and environment tier."""
         score = 0.0
         # Internet-facing is the single highest multiplier for attacker reach
         if asset.internet_facing:
@@ -169,6 +173,7 @@ class PrioritizationEngine:
         return min(100.0, score)
 
     def _compute_criticality_score(self, asset: AssetContext) -> float:
+        """Compute business criticality and data sensitivity subscore (0-100)."""
         crit_map = {"CRITICAL": 50.0, "HIGH": 40.0, "MEDIUM": 25.0, "LOW": 10.0}
         data_map = {
             "RESTRICTED_PII": 50.0,
@@ -197,25 +202,25 @@ class PrioritizationEngine:
 
         # 1. Immediate Action required (ACT / P0)
         if (cisa_kev_listed or exploit_state == "ACTIVE_WEAPONIZED") and internet_facing and is_prod:
-            return "ACT", "P0 - Immediate Action Required", 24
+            return "ACT", Priority.P0.tier_label, 24
 
         if composite_score >= 82.0:
-            return "ACT", "P0 - Immediate Action Required", 24
+            return "ACT", Priority.P0.tier_label, 24
 
         # 2. High priority patch (ATTEND / P1)
-        if (cisa_kev_listed or exploit_state in ["ACTIVE_WEAPONIZED", "HIGH_PROBABILITY"]):
-            return "ATTEND", "P1 - High Priority Patch", 72
+        if cisa_kev_listed or exploit_state in ["ACTIVE_WEAPONIZED", "HIGH_PROBABILITY"]:
+            return "ATTEND", Priority.P1.tier_label, 72
 
         if composite_score >= 65.0 and internet_facing:
-            return "ATTEND", "P1 - High Priority Patch", 72
+            return "ATTEND", Priority.P1.tier_label, 72
 
         # 3. Scheduled Sprint Fix (TRACK_STAR / P2)
         # Even if CVSS is 9.8, if EPSS < 0.15 and not KEV, it drops to P2!
         if composite_score >= 40.0:
-            return "TRACK_STAR", "P2 - Scheduled Sprint Fix", 336  # 14 days
+            return "TRACK_STAR", Priority.P2.tier_label, 336  # 14 days
 
         # 4. Low risk / accepted (TRACK / P3)
-        return "TRACK", "P3 - Informational / Risk Accepted", 720  # 30 days
+        return "TRACK", Priority.P3.tier_label, 720  # 30 days
 
     def _generate_decision_rationale(
         self,
@@ -226,6 +231,7 @@ class PrioritizationEngine:
         priority_tier: str,
         ssvc_decision: str
     ) -> str:
+        """Build a transparent, auditable rationale string for the assigned priority."""
         kev_txt = "Listed in CISA KEV (Actively Weaponized in the Wild)" if threat_intel.cisa_kev_listed else "Not currently recorded in CISA KEV"
         epss_txt = f"{round(threat_intel.epss_score * 100, 2)}% 30-day exploit probability" if threat_intel.epss_score is not None else "No EPSS score available"
         cvss_txt = f"CVSS {cvss_score}" if cvss_score is not None else "CVSS unrated"

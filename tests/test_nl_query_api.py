@@ -1,8 +1,9 @@
 import pytest
 from fastapi.testclient import TestClient
+from api.auth import get_expected_api_token
 from api.server import app
 
-client = TestClient(app)
+client = TestClient(app, headers={"Authorization": f"Bearer {get_expected_api_token()}"})
 
 
 def test_api_nl_query_natural_language_prod():

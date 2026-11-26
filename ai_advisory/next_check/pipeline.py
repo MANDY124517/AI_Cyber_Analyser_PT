@@ -27,7 +27,8 @@ class NextCheckPipeline:
         provider: Optional[str] = None,
         rule_engine: Optional[NextCheckRuleEngine] = None,
         advisor: Optional[NextCheckAdvisor] = None
-    ):
+    ) -> None:
+        """Initialize rule engine and advisory tailor instances."""
         self.rule_engine = rule_engine or NextCheckRuleEngine()
         self.advisor = advisor or NextCheckAdvisor(provider=provider)
 
@@ -64,6 +65,7 @@ class NextCheckPipeline:
         return self._compile_batch_report(plans)
 
     def _compile_batch_report(self, plans: List[FindingNextCheckPlan]) -> BatchNextCheckReport:
+        """Aggregate safety-tier counts across individual finding plans into a BatchNextCheckReport."""
         tot_checks = sum(p.total_checks for p in plans)
         safe_cnt = sum(p.safe_checks_count for p in plans)
         low_cnt = sum(p.low_impact_count for p in plans)

@@ -286,9 +286,45 @@ STANDARD_NEXT_CHECK_RULES: List[NextCheckRule] = [
         command_template="nmap -p {port} --script ssh2-enum-algos {target_asset}",
         expected_positive_indicator="Scan output lists 'arcfour', '3des-cbc', or vulnerable chacha20-poly1305@openssh.com algorithms.",
         expected_negative_indicator="Only modern AES-GCM and Curve25519 algorithms offered by server.",
-        categories=["SSH", "CRYPTOGRAPHY"],
+        categories=["SSH", "CRYPTOGRAPHY", "EXPOSED SERVICES"],
         ports=[22, 2222],
         keywords=["ssh", "openssh", "terrapin", "ssh2"]
+    ),
+
+    # 13b. SSH Banner Grab
+    NextCheckRule(
+        rule_id="RULE-NC-SSH-BANNER",
+        title="ssh-banner-grab: SSH Service Banner & Version Check",
+        test_type="PASSIVE_INSPECTION",
+        safety_rating="SAFE_READ_ONLY",
+        authorization_required=False,
+        mitre_technique_id="T1021.004 - Remote Services: SSH",
+        rationale="Capture the exposed SSH protocol banner to identify outdated OpenSSH builds vulnerable to remote exploitation.",
+        recommended_tool="nmap",
+        command_template="nmap -sV -p {port} --script banner {target_asset}",
+        expected_positive_indicator="SSH banner exposes unpatched or legacy OpenSSH version string.",
+        expected_negative_indicator="Port filtered or running patched OpenSSH release.",
+        categories=["SSH", "EXPOSED SERVICES"],
+        ports=[22, 2222],
+        keywords=["ssh", "openssh", "sshd"]
+    ),
+
+    # 13c. SSH Brute-Force & Lockout Verification
+    NextCheckRule(
+        rule_id="RULE-NC-SSH-BRUTE",
+        title="ssh-brute-force: SSH Auth Rate-Limit & Credential Audit",
+        test_type="DEEP_EXPLOIT_VERIFICATION",
+        safety_rating="POTENTIALLY_INTRUSIVE",
+        authorization_required=True,
+        mitre_technique_id="T1110 - Brute Force",
+        rationale="Verify whether exposed SSH enforces key-only authentication, fail2ban throttling, and rejects default credentials.",
+        recommended_tool="ssh",
+        command_template="ssh -o PreferredAuthentications=password -o PubkeyAuthentication=no -p {port} testuser@{target_asset}",
+        expected_positive_indicator="Server accepts password authentication without throttling or lockout.",
+        expected_negative_indicator="Server responds with 'Permission denied (publickey).' or throttles repeated attempts.",
+        categories=["SSH", "EXPOSED SERVICES", "BRUTE FORCE"],
+        ports=[22, 2222],
+        keywords=["ssh", "openssh", "sshd", "brute"]
     ),
 
     # 14. TLS / SSL Cipher Suite & Protocol Audit
@@ -368,7 +404,8 @@ class NextCheckRuleEngine:
     Guarantees 100% reproducible baseline security verification procedures.
     """
 
-    def __init__(self, rules: Optional[List[NextCheckRule]] = None):
+    def __init__(self, rules: Optional[List[NextCheckRule]] = None) -> None:
+        """Initialize rule engine with custom rules or STANDARD_NEXT_CHECK_RULES."""
         self.rules = rules or STANDARD_NEXT_CHECK_RULES
 
     def match_rules_for_finding(self, finding: Any) -> List[NextCheckRule]:
@@ -379,6 +416,7 @@ class NextCheckRuleEngine:
         matched: List[NextCheckRule] = []
 
         def _get(f: str, d: Any = "") -> Any:
+            """Safely retrieve attribute or key from a finding object."""
             if isinstance(finding, dict):
                 return finding.get(f, d)
             return getattr(finding, f, d)

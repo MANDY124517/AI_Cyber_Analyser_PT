@@ -1,9 +1,11 @@
+"""FastAPI REST API server for CyberTriage AI security finding analysis, grounding, and advisory workflows."""
+
 import os
 import sys
 import json
 import time
 import logging
-from typing import List, Dict, Any, Optional
+from typing import List, Dict, Any, Optional, Callable, Awaitable
 
 # Ensure project root is in sys.path
 PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
@@ -25,13 +27,14 @@ logging.basicConfig(
 )
 logger = logging.getLogger("CyberTriageServer")
 
-from fastapi import FastAPI, HTTPException, Body, Response, Request, Query
+from fastapi import APIRouter, FastAPI, HTTPException, Body, Response, Request, Query, Security
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import HTMLResponse, JSONResponse, FileResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
-from models import SecurityFinding, FindingAnalysis, EnrichedFinding, BatchReport
+from api.auth import verify_api_token
+from models import SecurityFinding, FindingAnalysis, EnrichedFinding, BatchReport, Priority
 from pipeline.runner import FindingsPipelineRunner
 from pipeline.ai_engine import CybersecurityAIEngine
 from schema.security_engine_schema import SecurityContextPayload
@@ -45,7 +48,7 @@ from benchmark.metrics import ModelBenchmarkResult
 from ai_advisory.correlation import CorrelationPipeline
 from ai_advisory.attack_path import AttackPathPipeline
 from ai_advisory.nl_query import NLQueryPipeline
-from ai_advisory.next_check import NextCheckPipeline
+from ai_advisory.next_check import NextCheckPipeline, suggest_next_checks
 from ai_advisory.dispatch import (
     DispatchService,
     ReviewState,
@@ -70,9 +73,22 @@ app = FastAPI(
     version="2.0.0"
 )
 
+# Authenticated router for all /api/* endpoints
+api_router = APIRouter(dependencies=[Security(verify_api_token)])
+
+
+@app.get("/health", response_model=Dict[str, str])
+async def health_check() -> Dict[str, str]:
+    """Public liveness check endpoint for container and CI health probes."""
+    return {"status": "ok"}
+
 # Request logging and no-cache middleware for local development
 @app.middleware("http")
-async def log_requests(request: Request, call_next):
+async def log_requests(
+    request: Request,
+    call_next: Callable[[Request], Awaitable[Response]],
+) -> Response:
+    """Log HTTP request latency and apply no-cache headers for local development."""
     start_time = time.time()
     response = await call_next(request)
     duration_ms = round((time.time() - start_time) * 1000, 2)
@@ -115,7 +131,7 @@ attack_paths_store: Dict[str, AttackPath] = {}
 latest_attack_path_report: Optional[AttackPathReport] = None
 
 
-def _init_default_findings():
+def _init_default_findings() -> None:
     """Load default findings if state is empty, pre-enriching with real-world threat intel and deterministic priority."""
     if not state:
         try:
@@ -137,19 +153,21 @@ _init_default_findings()
 
 
 @app.on_event("startup")
-async def startup_event():
+async def startup_event() -> None:
     """Load default findings on server startup if state is empty."""
     _init_default_findings()
 
 
-@app.get("/api/threat-intel/{cve_id}")
-async def get_threat_intel_cve(cve_id: str):
+@api_router.get("/api/threat-intel/{cve_id}")
+async def get_threat_intel_cve(cve_id: str) -> Dict[str, Any]:
     """Live threat intel lookup for a given CVE ID (FIRST.org EPSS + CISA KEV)."""
     intel = runner.advisory_intel.get_intel_for_cve(cve_id)
     return intel.model_dump(mode="json")
 
 
 class CustomFindingRequest(BaseModel):
+    """Request payload for submitting an ad-hoc custom security finding."""
+
     title: str
     category: str = "General Vulnerability"
     severity: str = "HIGH"
@@ -163,27 +181,29 @@ class CustomFindingRequest(BaseModel):
 
 
 class GroundingEvaluationRequest(BaseModel):
+    """Request payload for running deterministic grounding verification."""
+
     analysis: Dict[str, Any]
     context: Dict[str, Any]
     model_name: Optional[str] = None
 
 
-@app.get("/api/findings", response_model=List[EnrichedFinding])
-async def get_findings():
+@api_router.get("/api/findings", response_model=List[EnrichedFinding])
+async def get_findings() -> List[EnrichedFinding]:
     """Retrieve all findings with their current analysis status."""
     return list(state.values())
 
 
-@app.get("/api/findings/{finding_id}", response_model=EnrichedFinding)
-async def get_finding(finding_id: str):
+@api_router.get("/api/findings/{finding_id}", response_model=EnrichedFinding)
+async def get_finding(finding_id: str) -> EnrichedFinding:
     """Retrieve a single finding and its analysis."""
     fid = finding_id.upper()
     if fid not in state:
         raise HTTPException(status_code=404, detail=f"Finding '{finding_id}' not found")
     return state[fid]
 
-@app.post("/api/findings/import", response_model=Dict[str, Any])
-async def import_findings(items: List[Dict[str, Any]]):
+@api_router.post("/api/findings/import", response_model=Dict[str, Any])
+async def import_findings(items: List[Dict[str, Any]]) -> Dict[str, Any]:
     """Import an array of raw findings or scanner output into the active session."""
     global latest_correlation_report, latest_attack_path_report
     imported_count = 0
@@ -218,8 +238,8 @@ async def import_findings(items: List[Dict[str, Any]]):
         "errors": errors
     }
 
-@app.delete("/api/findings", response_model=Dict[str, Any])
-async def clear_all_findings():
+@api_router.delete("/api/findings", response_model=Dict[str, Any])
+async def clear_all_findings() -> Dict[str, Any]:
     """Clear all active findings from memory."""
     global latest_correlation_report, latest_attack_path_report
     count = len(state)
@@ -232,8 +252,8 @@ async def clear_all_findings():
     logger.info(f"Cleared all {count} findings from memory.")
     return {"status": "success", "cleared": count}
 
-@app.delete("/api/findings/{finding_id}", response_model=Dict[str, Any])
-async def delete_finding(finding_id: str):
+@api_router.delete("/api/findings/{finding_id}", response_model=Dict[str, Any])
+async def delete_finding(finding_id: str) -> Dict[str, Any]:
     """Delete a specific finding by ID."""
     global latest_correlation_report, latest_attack_path_report
     fid = finding_id.upper()
@@ -247,11 +267,11 @@ async def delete_finding(finding_id: str):
         return {"status": "success", "deleted": fid}
     raise HTTPException(status_code=404, detail=f"Finding '{finding_id}' not found")
 
-@app.post("/api/analyze/{finding_id}", response_model=EnrichedFinding)
+@api_router.post("/api/analyze/{finding_id}", response_model=EnrichedFinding)
 async def analyze_finding(
     finding_id: str,
     model: Optional[str] = Query(None, description="Target Ollama model")
-):
+) -> EnrichedFinding:
     """Run AI analysis on a specific finding."""
     fid = finding_id.upper()
     if fid not in state:
@@ -261,12 +281,12 @@ async def analyze_finding(
     state[fid] = enriched
     return enriched
 
-@app.post("/api/analyze-grounded/{finding_id}", response_model=GroundedAIResponse)
+@api_router.post("/api/analyze-grounded/{finding_id}", response_model=GroundedAIResponse)
 async def analyze_grounded(
     finding_id: str,
     model: Optional[str] = Query(None, description="Target Ollama model"),
     guardian: Optional[bool] = Query(None, description="Enable IBM Granite Guardian 3 verification")
-):
+) -> GroundedAIResponse:
     """Run AI analysis on a specific finding with deterministic grounding evaluation & Granite Guardian audit."""
     fid = finding_id.upper()
     if fid not in state:
@@ -278,6 +298,7 @@ async def analyze_grounded(
         enable_guardian=guardian
     )
     intel_dict, prio_dict = runner.enrich_threat_intel(state[fid].finding)
+    next_checks = []
     if grounded_res.analysis:
         grounded_res.analysis.epss_score = intel_dict.get("epss_score")
         grounded_res.analysis.epss_percentile = intel_dict.get("epss_percentile")
@@ -286,20 +307,22 @@ async def analyze_grounded(
         grounded_res.analysis.composite_risk_score = prio_dict.get("composite_risk_score")
         grounded_res.analysis.remediation_sla_hours = prio_dict.get("remediation_sla_hours")
         grounded_res.analysis.prioritization_rationale = prio_dict.get("decision_rationale")
+        next_checks = grounded_res.analysis.next_checks
 
     state[fid] = EnrichedFinding(
         finding=state[fid].finding,
         analysis=grounded_res.analysis,
         threat_intel=intel_dict,
-        prioritization=prio_dict
+        prioritization=prio_dict,
+        next_checks=next_checks,
     )
     return grounded_res
 
-@app.post("/api/guardian/audit/{finding_id}")
+@api_router.post("/api/guardian/audit/{finding_id}")
 async def audit_finding_with_guardian(
     finding_id: str,
     guardian_model: Optional[str] = Query(None, description="Granite Guardian model")
-):
+) -> Dict[str, Any]:
     """Run IBM Granite Guardian 3 (8B) safety, grounding, and anti-jailbreak audit."""
     from grounding.guardian import GraniteGuardianVerifier
     fid = finding_id.upper()
@@ -323,8 +346,8 @@ async def audit_finding_with_guardian(
     )
     return audit_res.model_dump(mode="json")
 
-@app.post("/api/analyze-all", response_model=BatchReport)
-async def analyze_all():
+@api_router.post("/api/analyze-all", response_model=BatchReport)
+async def analyze_all() -> BatchReport:
     """Batch analyze all findings in the dataset."""
     if not state:
         return runner.compile_report([])
@@ -334,8 +357,8 @@ async def analyze_all():
         state[enriched.finding.id] = enriched
     return report
 
-@app.post("/api/analyze-custom", response_model=EnrichedFinding)
-async def analyze_custom(req: CustomFindingRequest):
+@api_router.post("/api/analyze-custom", response_model=EnrichedFinding)
+async def analyze_custom(req: CustomFindingRequest) -> EnrichedFinding:
     """Analyze an ad-hoc custom security finding or payload."""
     import uuid
     custom_id = f"CUSTOM-{uuid.uuid4().hex[:6].upper()}"
@@ -362,16 +385,9 @@ async def analyze_custom(req: CustomFindingRequest):
     intel_dict, prio_dict = runner.enrich_threat_intel(finding)
     analysis = await runner.engine.analyze_finding(finding)
 
-    # Deterministic priority alignment
-    prio_tier = prio_dict.get("priority_tier", "P1 - High Priority Patch")
-    if "P0" in prio_tier:
-        analysis.suggested_priority = "P0 - Critical"
-    elif "P1" in prio_tier:
-        analysis.suggested_priority = "P1 - High"
-    elif "P2" in prio_tier:
-        analysis.suggested_priority = "P2 - Medium"
-    else:
-        analysis.suggested_priority = "P3 - Low"
+    # Deterministic priority alignment using Priority enum
+    prio_tier = prio_dict.get("priority_tier", Priority.P1.tier_label)
+    analysis.suggested_priority = Priority.from_str(prio_tier, default=Priority.P1)
 
     analysis.epss_score = intel_dict.get("epss_score")
     analysis.epss_percentile = intel_dict.get("epss_percentile")
@@ -380,12 +396,15 @@ async def analyze_custom(req: CustomFindingRequest):
     analysis.composite_risk_score = prio_dict.get("composite_risk_score")
     analysis.remediation_sla_hours = prio_dict.get("remediation_sla_hours")
     analysis.prioritization_rationale = prio_dict.get("decision_rationale")
+    next_checks = suggest_next_checks(finding, mitre_techniques=analysis.mitre_tactics_techniques)
+    analysis.next_checks = next_checks
 
     enriched = EnrichedFinding(
         finding=finding,
         analysis=analysis,
         threat_intel=intel_dict,
-        prioritization=prio_dict
+        prioritization=prio_dict,
+        next_checks=next_checks,
     )
     state[custom_id] = enriched
     return enriched
@@ -394,11 +413,11 @@ async def analyze_custom(req: CustomFindingRequest):
 # Phase 3 / Milestone 1: Finding Correlation & Deduplication Endpoints
 # ============================================================================
 
-@app.post("/api/correlation/cluster", response_model=CorrelationReport)
+@api_router.post("/api/correlation/cluster", response_model=CorrelationReport)
 async def cluster_findings(
     items: Optional[List[Dict[str, Any]]] = None,
     threshold: float = Query(0.65, ge=0.1, le=1.0, description="Similarity threshold for clustering")
-):
+) -> CorrelationReport:
     """
     Deterministically cluster findings by root-cause (fast, no LLM call).
     Uses current findings in session state if items not provided.
@@ -434,11 +453,11 @@ async def cluster_findings(
     return report
 
 
-@app.post("/api/correlation/cluster-with-narrative", response_model=CorrelationReport)
+@api_router.post("/api/correlation/cluster-with-narrative", response_model=CorrelationReport)
 async def cluster_findings_with_narrative(
     items: Optional[List[Dict[str, Any]]] = None,
     threshold: float = Query(0.65, ge=0.1, le=1.0)
-):
+) -> CorrelationReport:
     """
     Cluster findings deterministically and generate grounded AI root-cause narratives,
     fleet-wide blast radius calculations, and unified remediation strategies.
@@ -476,8 +495,8 @@ async def cluster_findings_with_narrative(
     return report
 
 
-@app.get("/api/correlation/clusters", response_model=CorrelationReport)
-async def get_correlation_clusters():
+@api_router.get("/api/correlation/clusters", response_model=CorrelationReport)
+async def get_correlation_clusters() -> CorrelationReport:
     """Retrieve the latest finding correlation report and root-cause clusters."""
     global latest_correlation_report
     if latest_correlation_report is not None:
@@ -510,8 +529,8 @@ async def get_correlation_clusters():
     return report
 
 
-@app.get("/api/correlation/clusters/{cluster_id}")
-async def get_correlation_cluster(cluster_id: str):
+@api_router.get("/api/correlation/clusters/{cluster_id}")
+async def get_correlation_cluster(cluster_id: str) -> Dict[str, Any]:
     """Retrieve details and constituent findings for a specific cluster."""
     cid = cluster_id.upper()
     if cid not in correlation_clusters:
@@ -534,11 +553,11 @@ async def get_correlation_cluster(cluster_id: str):
 # Milestone 2: Attack-Path Chaining & Lateral Movement Endpoints
 # ============================================================================
 
-@app.post("/api/attack-paths/generate", response_model=AttackPathReport)
+@api_router.post("/api/attack-paths/generate", response_model=AttackPathReport)
 async def generate_attack_paths(
     findings: Optional[List[Dict[str, Any]]] = Body(None),
     narrative: bool = Query(True, description="Generate AI breach narratives for discovered attack paths")
-):
+) -> AttackPathReport:
     """
     Deterministically discover multi-hop attack paths, identify critical choke points,
     and generate grounded breach narratives.
@@ -557,8 +576,8 @@ async def generate_attack_paths(
     return report
 
 
-@app.get("/api/attack-paths", response_model=AttackPathReport)
-async def get_attack_paths():
+@api_router.get("/api/attack-paths", response_model=AttackPathReport)
+async def get_attack_paths() -> AttackPathReport:
     """Retrieve the latest attack-path chaining analysis report."""
     global latest_attack_path_report, attack_paths_store
     if latest_attack_path_report is not None:
@@ -576,8 +595,8 @@ async def get_attack_paths():
     return report
 
 
-@app.get("/api/attack-paths/{path_id}", response_model=AttackPath)
-async def get_attack_path_by_id(path_id: str):
+@api_router.get("/api/attack-paths/{path_id}", response_model=AttackPath)
+async def get_attack_path_by_id(path_id: str) -> AttackPath:
     """Retrieve full details, hops, choke point rationale, and narrative for a specific attack path."""
     global latest_attack_path_report, attack_paths_store
     pid = path_id.upper()
@@ -599,14 +618,16 @@ async def get_attack_path_by_id(path_id: str):
 
 
 class NLQueryRequest(BaseModel):
+    """Request payload containing a natural-language security query string."""
+
     query: str
 
 
 # ============================================================================
 # NATURAL LANGUAGE QUERY (NL-TO-FILTER) ENDPOINTS
 # ============================================================================
-@app.post("/api/query/natural-language", response_model=NLQueryResult)
-async def query_natural_language(req: NLQueryRequest):
+@api_router.post("/api/query/natural-language", response_model=NLQueryResult)
+async def query_natural_language(req: NLQueryRequest) -> NLQueryResult:
     """Compile a natural-language query into a strongly typed Filter AST and evaluate deterministically."""
     _init_default_findings()
     raw_findings = [item.model_dump() for item in state.values()]
@@ -618,8 +639,8 @@ async def query_natural_language(req: NLQueryRequest):
         raise HTTPException(status_code=500, detail=f"Query failed: {str(e)}")
 
 
-@app.post("/api/query/structured", response_model=NLQueryResult)
-async def query_structured(query_filter: StructuredFilterQuery):
+@api_router.post("/api/query/structured", response_model=NLQueryResult)
+async def query_structured(query_filter: StructuredFilterQuery) -> NLQueryResult:
     """Execute a pre-compiled StructuredFilterQuery AST directly against the verified finding inventory."""
     _init_default_findings()
     raw_findings = [item.model_dump() for item in state.values()]
@@ -631,8 +652,8 @@ async def query_structured(query_filter: StructuredFilterQuery):
         raise HTTPException(status_code=500, detail=f"Structured filter execution failed: {str(e)}")
 
 
-@app.get("/api/query/fields")
-async def get_query_fields():
+@api_router.get("/api/query/fields")
+async def get_query_fields() -> Dict[str, Any]:
     """Return catalog of filterable fields, supported operators, types, and sample queries."""
     return {
         "fields": [
@@ -666,18 +687,18 @@ async def get_query_fields():
 # ==============================================================================
 # Milestone 4: Next-Check Advisory Scanner Suggester Endpoints
 # ==============================================================================
-@app.get("/api/next-checks/rules")
-async def get_next_check_rules():
+@api_router.get("/api/next-checks/rules")
+async def get_next_check_rules() -> Dict[str, Any]:
     """Return catalog of all baseline security verification rules."""
     rules = next_check_pipeline.get_catalog_rules()
     return {"total_rules": len(rules), "rules": [r.model_dump() for r in rules]}
 
 
-@app.post("/api/next-checks/plan/{finding_id}", response_model=FindingNextCheckPlan)
+@api_router.post("/api/next-checks/plan/{finding_id}", response_model=FindingNextCheckPlan)
 async def generate_next_check_plan(
     finding_id: str,
     use_ai: bool = Query(False, description="Use live LLM tailoring instead of deterministic fallback")
-):
+) -> FindingNextCheckPlan:
     """Generate a prioritized next-check verification plan for a specific finding."""
     _init_default_findings()
     fid = finding_id.upper()
@@ -696,10 +717,10 @@ async def generate_next_check_plan(
         raise HTTPException(status_code=500, detail=f"Next-check planning failed: {str(e)}")
 
 
-@app.post("/api/next-checks/batch", response_model=BatchNextCheckReport)
+@api_router.post("/api/next-checks/batch", response_model=BatchNextCheckReport)
 async def generate_next_checks_batch(
     safe_only: bool = Query(False, description="Filter suggestions to only SAFE_READ_ONLY checks")
-):
+) -> BatchNextCheckReport:
     """Generate global verification playbook across all active findings."""
     _init_default_findings()
     findings = [item.finding for item in state.values()]
@@ -728,7 +749,7 @@ async def generate_next_checks_batch(
 # ==============================================================================
 # Milestone 5: Human-in-the-Loop Sign-off & Enterprise Dispatch Endpoints
 # ==============================================================================
-def _populate_default_signoff_items():
+def _populate_default_signoff_items() -> None:
     """Seed signoff records from findings, clusters, and attack paths if empty."""
     _init_default_findings()
     if dispatch_service.list_records():
@@ -808,11 +829,11 @@ def _populate_default_signoff_items():
         )
 
 
-@app.get("/api/advisory/signoff/items")
+@api_router.get("/api/advisory/signoff/items")
 async def get_signoff_items(
     state: Optional[ReviewState] = None,
     item_type: Optional[ItemType] = None
-):
+) -> Dict[str, Any]:
     """List all signoff items with optional lifecycle state and type filters."""
     _populate_default_signoff_items()
     records = dispatch_service.list_records(state=state, item_type=item_type)
@@ -822,11 +843,11 @@ async def get_signoff_items(
     }
 
 
-@app.get("/api/advisory/signoff/audit-trail")
+@api_router.get("/api/advisory/signoff/audit-trail")
 async def get_audit_trail(
     item_id: Optional[str] = Query(None, description="Filter audit events by item ID"),
     limit: int = Query(100, ge=1, le=1000)
-):
+) -> Dict[str, Any]:
     """Query cryptographic audit trail with real-time SHA-256 hash chain verification."""
     is_valid, err_msg = dispatch_service.verify_audit_log()
     events = dispatch_service.get_audit_trail(item_id=item_id, limit=limit)
@@ -838,8 +859,8 @@ async def get_audit_trail(
     }
 
 
-@app.get("/api/advisory/signoff/{item_id}", response_model=SignoffRecord)
-async def get_signoff_item(item_id: str):
+@api_router.get("/api/advisory/signoff/{item_id}", response_model=SignoffRecord)
+async def get_signoff_item(item_id: str) -> SignoffRecord:
     """Retrieve detailed signoff record for a specific finding, cluster, or attack path."""
     _populate_default_signoff_items()
     rec = dispatch_service.get_record(item_id)
@@ -848,8 +869,8 @@ async def get_signoff_item(item_id: str):
     return rec
 
 
-@app.post("/api/advisory/signoff/{item_id}/transition", response_model=SignoffRecord)
-async def transition_signoff_item(item_id: str, req: TransitionRequest):
+@api_router.post("/api/advisory/signoff/{item_id}/transition", response_model=SignoffRecord)
+async def transition_signoff_item(item_id: str, req: TransitionRequest) -> SignoffRecord:
     """Transition review state (e.g. approve, reject, submit) and record human edit metrics."""
     _populate_default_signoff_items()
     try:
@@ -864,8 +885,8 @@ async def transition_signoff_item(item_id: str, req: TransitionRequest):
         raise HTTPException(status_code=500, detail=f"Transition failed: {str(e)}")
 
 
-@app.post("/api/advisory/dispatch", response_model=DispatchReceipt)
-async def dispatch_signoff_item(req: DispatchRequest):
+@api_router.post("/api/advisory/dispatch", response_model=DispatchReceipt)
+async def dispatch_signoff_item(req: DispatchRequest) -> DispatchReceipt:
     """Dispatch an approved sign-off item to Jira, GitHub, or ServiceNow."""
     _populate_default_signoff_items()
     try:
@@ -881,8 +902,8 @@ async def dispatch_signoff_item(req: DispatchRequest):
 
 
 # Grounding & Schema Endpoints
-@app.post("/api/grounding/evaluate", response_model=GroundingEvaluationResult)
-async def evaluate_grounding(req: GroundingEvaluationRequest):
+@api_router.post("/api/grounding/evaluate", response_model=GroundingEvaluationResult)
+async def evaluate_grounding(req: GroundingEvaluationRequest) -> GroundingEvaluationResult:
     """Perform deterministic security grounding and hallucination evaluation."""
     try:
         res = grounding_evaluator.evaluate_response(
@@ -894,19 +915,19 @@ async def evaluate_grounding(req: GroundingEvaluationRequest):
     except Exception as e:
         raise HTTPException(status_code=400, detail=f"Grounding evaluation failed: {str(e)}")
 
-@app.get("/api/schema/security-engine")
-async def get_schema_security_engine():
+@api_router.get("/api/schema/security-engine")
+async def get_schema_security_engine() -> Dict[str, Any]:
     """Return formal JSON Schema for SecurityContextPayload."""
     return get_security_context_json_schema()
 
-@app.get("/api/schema/grounded-response")
-async def get_schema_grounded_response():
+@api_router.get("/api/schema/grounded-response")
+async def get_schema_grounded_response() -> Dict[str, Any]:
     """Return formal JSON Schema for GroundedAIResponse."""
     return get_grounded_response_json_schema()
 
 # Benchmark Endpoints
-@app.get("/api/benchmark/models")
-async def get_benchmark_models():
+@api_router.get("/api/benchmark/models")
+async def get_benchmark_models() -> Dict[str, Any]:
     """List available local Ollama models for benchmarking."""
     models = benchmark_runner.discover_ollama_models()
     return {
@@ -915,11 +936,11 @@ async def get_benchmark_models():
         "default_model": os.getenv("OLLAMA_MODEL", "hermes3:3b")
     }
 
-@app.post("/api/benchmark/run", response_model=List[ModelBenchmarkResult])
+@api_router.post("/api/benchmark/run", response_model=List[ModelBenchmarkResult])
 async def run_benchmark(
     models: Optional[List[str]] = Body(None),
     suite: str = Query("all", enum=["all", "hallucination", "adversarial"])
-):
+) -> List[ModelBenchmarkResult]:
     """Run cybersecurity benchmark on specified models or all discovered Ollama models."""
     default_m = os.getenv("OLLAMA_MODEL", "hermes3:3b")
     target_models = models or benchmark_runner.discover_ollama_models() or [default_m]
@@ -930,13 +951,13 @@ async def run_benchmark(
         results.append(res)
     return results
 
-@app.get("/api/report", response_model=BatchReport)
-async def get_report():
+@api_router.get("/api/report", response_model=BatchReport)
+async def get_report() -> BatchReport:
     """Compile and return current aggregate security report."""
     return runner.compile_report(list(state.values()))
 
-@app.get("/api/export/json")
-async def export_json():
+@api_router.get("/api/export/json")
+async def export_json() -> Response:
     """Download structured JSON batch report."""
     report = runner.compile_report(list(state.values()))
     content = json.dumps(report.model_dump(mode="json"), indent=2)
@@ -946,8 +967,8 @@ async def export_json():
         headers={"Content-Disposition": "attachment; filename=security_ai_report.json"}
     )
 
-@app.get("/api/export/markdown")
-async def export_markdown():
+@api_router.get("/api/export/markdown")
+async def export_markdown() -> Response:
     """Download markdown batch report."""
     report = runner.compile_report(list(state.values()))
     md = runner.export_markdown(report)
@@ -957,8 +978,8 @@ async def export_markdown():
         headers={"Content-Disposition": "attachment; filename=security_ai_report.md"}
     )
 
-@app.get("/api/export/html")
-async def export_html():
+@api_router.get("/api/export/html")
+async def export_html() -> Response:
     """Download standalone HTML executive dashboard report."""
     report = runner.compile_report(list(state.values()))
     html = runner.export_html(report)
@@ -968,14 +989,17 @@ async def export_html():
         headers={"Content-Disposition": "attachment; filename=security_ai_report.html"}
     )
 
-@app.get("/api/logs")
-async def get_logs(limit: int = 100):
+@api_router.get("/api/logs")
+async def get_logs(limit: int = 100) -> Dict[str, Any]:
     """Retrieve the latest server log lines."""
     if not os.path.exists(LOG_FILE):
         return {"logs": ["No logs recorded yet."]}
     with open(LOG_FILE, "r", encoding="utf-8") as f:
         lines = f.readlines()
     return {"log_file": LOG_FILE, "total_lines": len(lines), "logs": [line.strip() for line in lines[-limit:]]}
+
+
+app.include_router(api_router)
 
 # Mount static directory for Frontend Dashboard
 if os.path.exists(STATIC_PATH):

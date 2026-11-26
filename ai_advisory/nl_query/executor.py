@@ -1,8 +1,11 @@
+"""Deterministic in-memory query execution engine for compiled StructuredFilterQuery ASTs."""
+
 from __future__ import annotations
 import time
-from typing import List, Dict, Any, Optional, Union
+from typing import List, Dict, Any, Optional, Union, Tuple
 
 from ..models import (
+    Priority,
     FilterOperator,
     FilterField,
     FilterClause,
@@ -196,23 +199,18 @@ class DeterministicQueryExecutor:
 
         # Sorting
         if query.sort_by:
-            tier_ranks = {
-                "P0 - Immediate Action Required": 4,
-                "P1 - High Priority Patch": 3,
-                "P2 - Scheduled Sprint Fix": 2,
-                "P3 - Informational / Risk Accepted": 1,
-            }
-            ssvc_ranks = {"ACT": 4, "ATTEND": 3, "TRACK*": 2, "TRACK_STAR": 2, "TRACK": 1}
-            sev_ranks = {"CRITICAL": 5, "HIGH": 4, "MEDIUM": 3, "LOW": 2, "INFORMATIONAL": 1}
+            ssvc_ranks: Dict[str, int] = {"ACT": 4, "ATTEND": 3, "TRACK*": 2, "TRACK_STAR": 2, "TRACK": 1}
+            sev_ranks: Dict[str, int] = {"CRITICAL": 5, "HIGH": 4, "MEDIUM": 3, "LOW": 2, "INFORMATIONAL": 1}
 
-            def sort_key(rec: Dict[str, Any]):
+            def sort_key(rec: Dict[str, Any]) -> Tuple[int, Any]:
+                """Compute a comparable tuple key for deterministic sorting."""
                 val = cls.resolve_field_value(rec, query.sort_by)
                 if val is None:
                     return (0, 0.0 if isinstance(query.sort_by, str) and "score" in query.sort_by else "")
 
                 if query.sort_by == "priority_tier":
-                    norm_val = tier_ranks.get(str(val), 0)
-                    return (1, norm_val)
+                    prio_enum = Priority.from_str(val)
+                    return (1, prio_enum.sort_weight)
                 elif query.sort_by == "ssvc_decision":
                     norm_val = ssvc_ranks.get(str(val).upper(), 0)
                     return (1, norm_val)

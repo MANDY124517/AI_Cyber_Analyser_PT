@@ -1,5 +1,30 @@
 // CyberTriage Enterprise Security Operations Console Application Logic
 
+// Inject bearer token for authenticated /api/* endpoints and prompt on 401
+const _nativeFetch = window.fetch.bind(window);
+window.fetch = async function (resource, init = {}) {
+    const url = typeof resource === 'string' ? resource : (resource && resource.url) || '';
+    if (url.startsWith('/api/')) {
+        let token = localStorage.getItem('cybertriage_api_token') || '';
+        const headers = new Headers(init.headers || {});
+        if (token && !headers.has('Authorization') && !headers.has('X-API-Key')) {
+            headers.set('Authorization', `Bearer ${token}`);
+        }
+        let resp = await _nativeFetch(resource, { ...init, headers });
+        if (resp.status === 401) {
+            const entered = window.prompt('Enter CyberTriage API Token (API_AUTH_TOKEN):', token);
+            if (entered && entered.trim()) {
+                token = entered.trim();
+                localStorage.setItem('cybertriage_api_token', token);
+                headers.set('Authorization', `Bearer ${token}`);
+                resp = await _nativeFetch(resource, { ...init, headers });
+            }
+        }
+        return resp;
+    }
+    return _nativeFetch(resource, init);
+};
+
 let allFindings = [];
 let selectedFindingId = null;
 let currentFilters = {

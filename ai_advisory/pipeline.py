@@ -1,3 +1,5 @@
+"""Orchestration pipeline for threat intel enrichment, deterministic prioritization, and advisory reports."""
+
 from __future__ import annotations
 import json
 import logging
@@ -5,6 +7,7 @@ from pathlib import Path
 from typing import List, Dict, Any, Union, Optional
 
 from .models import (
+    Priority,
     AssetContext,
     ThreatIntelData,
     PrioritizationResult,
@@ -29,7 +32,8 @@ class AIAdvisoryPipeline:
         intel_aggregator: Optional[ThreatIntelAggregator] = None,
         prioritization_engine: Optional[PrioritizationEngine] = None,
         narrative_generator: Optional[NarrativeGenerator] = None,
-    ):
+    ) -> None:
+        """Initialize advisory pipeline dependencies."""
         self.intel = intel_aggregator or ThreatIntelAggregator()
         self.prioritization = prioritization_engine or PrioritizationEngine()
         self.narrative = narrative_generator or NarrativeGenerator()
@@ -130,11 +134,12 @@ class AIAdvisoryPipeline:
             report = self.process_finding(item)
             reports.append(report)
 
-            if "P0" in report.prioritization.priority_tier:
+            prio_enum = report.prioritization.priority
+            if prio_enum == Priority.P0:
                 p0_count += 1
-            elif "P1" in report.prioritization.priority_tier:
+            elif prio_enum == Priority.P1:
                 p1_count += 1
-            elif "P2" in report.prioritization.priority_tier:
+            elif prio_enum == Priority.P2:
                 p2_count += 1
             else:
                 p3_count += 1

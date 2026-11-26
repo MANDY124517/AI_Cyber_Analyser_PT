@@ -64,7 +64,7 @@ class SecurityEngineNormalizer:
     def extract_ports_and_services(cls, finding: SecurityFinding, raw_evidence: Dict[str, Any]) -> List[PortService]:
         """Extract explicit port and service bindings from finding telemetry."""
         ports: List[PortService] = []
-        seen_ports = set()
+        seen_ports: set[int] = set()
 
         # Check endpoint
         if finding.endpoint:
@@ -126,7 +126,7 @@ class SecurityEngineNormalizer:
     def extract_technologies(cls, finding: SecurityFinding, raw_evidence: Dict[str, Any]) -> List[ObservedTechnology]:
         """Extract verified technology components from finding."""
         techs: List[ObservedTechnology] = []
-        seen = set()
+        seen: set[str] = set()
 
         if finding.component:
             comp = finding.component.strip()

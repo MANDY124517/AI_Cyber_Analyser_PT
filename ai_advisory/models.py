@@ -1,7 +1,122 @@
+"""Domain data models and enumerations for the AI Advisory platform."""
+
 from __future__ import annotations
-from typing import List, Dict, Any, Optional, Literal
-from pydantic import BaseModel, Field, model_validator
+
 from datetime import datetime, timezone
+from enum import Enum
+from typing import Any, Dict, List, Literal, Optional
+
+from pydantic import BaseModel, Field
+
+
+class Priority(str, Enum):
+    """Triage priority levels ordered from highest urgency (P0) to lowest (P3)."""
+
+    P0 = "P0 - Critical"
+    P1 = "P1 - High"
+    P2 = "P2 - Medium"
+    P3 = "P3 - Low"
+
+    def __str__(self) -> str:
+        """Return the human-readable priority value for string formatting."""
+        return self.value
+
+    @property
+    def display_name(self) -> str:
+        """Return the human-readable triage priority label."""
+        return PRIORITY_DISPLAY_MAP[self]
+
+    @property
+    def tier_label(self) -> str:
+        """Return the enterprise SSVC priority tier label."""
+        return PRIORITY_TIER_MAP[self]
+
+    @property
+    def rank(self) -> int:
+        """Return ascending urgency index (0 = P0 highest, 3 = P3 lowest)."""
+        return PRIORITY_RANK_MAP[self]
+
+    @property
+    def sort_weight(self) -> int:
+        """Return descending sort weight (4 = P0 highest, 1 = P3 lowest)."""
+        return PRIORITY_SORT_WEIGHT[self]
+
+    @property
+    def severity_rank(self) -> int:
+        """Return severity-comparable rank (5 = Critical/P0 down to 2 = Low/P3)."""
+        return 5 - self.rank
+
+    def __lt__(self, other: object) -> bool:
+        """Order priorities by urgency so P0 < P1 < P2 < P3."""
+        if isinstance(other, Priority):
+            return self.rank < other.rank
+        return NotImplemented
+
+    def __le__(self, other: object) -> bool:
+        """Order priorities by urgency so P0 <= P1 <= P2 <= P3."""
+        if isinstance(other, Priority):
+            return self.rank <= other.rank
+        return NotImplemented
+
+    def __gt__(self, other: object) -> bool:
+        """Order priorities by urgency so P3 > P2 > P1 > P0."""
+        if isinstance(other, Priority):
+            return self.rank > other.rank
+        return NotImplemented
+
+    def __ge__(self, other: object) -> bool:
+        """Order priorities by urgency so P3 >= P2 >= P1 >= P0."""
+        if isinstance(other, Priority):
+            return self.rank >= other.rank
+        return NotImplemented
+
+    @classmethod
+    def from_str(cls, raw: Any, default: Optional[Priority] = None) -> Priority:
+        """Parse a Priority member from an arbitrary string or Priority value."""
+        if isinstance(raw, cls):
+            return raw
+        fallback = default if default is not None else cls.P2
+        if raw is None:
+            return fallback
+        text = str(raw).strip().upper()
+        if "P0" in text or "CRITICAL" in text or "IMMEDIATE" in text:
+            return cls.P0
+        if "P1" in text or "HIGH" in text:
+            return cls.P1
+        if "P2" in text or "MED" in text or "SCHEDULED" in text:
+            return cls.P2
+        if "P3" in text or "LOW" in text or "INFO" in text:
+            return cls.P3
+        return fallback
+
+
+PRIORITY_DISPLAY_MAP: Dict[Priority, str] = {
+    Priority.P0: "P0 - Critical",
+    Priority.P1: "P1 - High",
+    Priority.P2: "P2 - Medium",
+    Priority.P3: "P3 - Low",
+}
+
+PRIORITY_TIER_MAP: Dict[Priority, str] = {
+    Priority.P0: "P0 - Immediate Action Required",
+    Priority.P1: "P1 - High Priority Patch",
+    Priority.P2: "P2 - Scheduled Sprint Fix",
+    Priority.P3: "P3 - Informational / Risk Accepted",
+}
+
+PRIORITY_RANK_MAP: Dict[Priority, int] = {
+    Priority.P0: 0,
+    Priority.P1: 1,
+    Priority.P2: 2,
+    Priority.P3: 3,
+}
+
+PRIORITY_SORT_WEIGHT: Dict[Priority, int] = {
+    Priority.P0: 4,
+    Priority.P1: 3,
+    Priority.P2: 2,
+    Priority.P3: 1,
+}
 
 
 class ThreatIntelData(BaseModel):
@@ -64,6 +179,11 @@ class PrioritizationResult(BaseModel):
     decision_rationale: str = Field(
         ..., description="Deterministic audit rationale explaining the calculated priority"
     )
+
+    @property
+    def priority(self) -> Priority:
+        """Return the Priority enum corresponding to priority_tier."""
+        return Priority.from_str(self.priority_tier)
 
 
 class AdvisoryNarrative(BaseModel):

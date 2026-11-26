@@ -7,9 +7,10 @@ from fastapi.testclient import TestClient
 from models import SecurityFinding, FindingAnalysis, BatchReport, EnrichedFinding
 from pipeline.runner import FindingsPipelineRunner
 from pipeline.ai_engine import CybersecurityAIEngine
+from api.auth import get_expected_api_token
 from api.server import app, state
 
-client = TestClient(app)
+client = TestClient(app, headers={"Authorization": f"Bearer {get_expected_api_token()}"})
 
 SAMPLE_TEST_FINDINGS = [
     {

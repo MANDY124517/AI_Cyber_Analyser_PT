@@ -37,6 +37,7 @@ from ai_advisory.dispatch.connectors import (
     GitHubDispatchConnector,
     ServiceNowDispatchConnector
 )
+from api.auth import get_expected_api_token
 from api.server import app
 
 
@@ -308,7 +309,10 @@ class TestDispatchRestAPI(unittest.TestCase):
     """Test FastAPI REST endpoints for Milestone 5."""
 
     def setUp(self):
-        self.client = TestClient(app)
+        self.client = TestClient(
+            app,
+            headers={"Authorization": f"Bearer {get_expected_api_token()}"},
+        )
 
     def test_get_signoff_items(self):
         resp = self.client.get("/api/advisory/signoff/items")

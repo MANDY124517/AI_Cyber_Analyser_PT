@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ai-cyber-analyser"
+version = "2.0.0"
+description = "Automated AI cybersecurity triage, deterministic grounding, and advisory platform."
+readme = "README.md"
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+minversion = "8.0"
+testpaths = [
+    "tests",
+    "ai_advisory/tests",
+]
+python_files = ["test_*.py"]
+python_classes = ["Test*"]
+python_functions = ["test_*"]
+pythonpath = ["."]
+addopts = "-ra --strict-markers"
+markers = [
+    "live_llm: marks tests that invoke a live local Ollama or cloud LLM backend",
+]

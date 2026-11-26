@@ -16,6 +16,13 @@ from ai_advisory.next_check.rule_engine import (
 )
 from ai_advisory.next_check.advisor import NextCheckAdvisor
 from ai_advisory.next_check.pipeline import NextCheckPipeline
+from ai_advisory.next_check.suggester import (
+    MITRE_NEXT_CHECK_CATALOG,
+    SSH_NEXT_CHECKS,
+    NextCheckSuggester,
+    SuggestedCheck,
+    suggest_next_checks,
+)
 
 __all__ = [
     "NextCheckType",
@@ -27,6 +34,11 @@ __all__ = [
     "NextCheckRuleEngine",
     "STANDARD_NEXT_CHECK_RULES",
     "NextCheckAdvisor",
-    "NextCheckPipeline"
+    "NextCheckPipeline",
+    "SuggestedCheck",
+    "NextCheckSuggester",
+    "MITRE_NEXT_CHECK_CATALOG",
+    "SSH_NEXT_CHECKS",
+    "suggest_next_checks",
 ]
 

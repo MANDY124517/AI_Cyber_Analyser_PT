@@ -1,8 +1,10 @@
+"""Pipeline orchestrator for ingesting findings, AI analysis, threat intel, next-check suggestions, and report exports."""
+
 import json
 import os
 import sys
 import asyncio
-from typing import List, Dict, Any, Optional
+from typing import List, Dict, Any, Optional, Tuple
 from datetime import datetime
 
 # Ensure repository root and parent workspace root are in sys.path to access ai_advisory
@@ -12,22 +14,24 @@ for p in [repo_root, workspace_root]:
     if p not in sys.path:
         sys.path.insert(0, p)
 
-from models import SecurityFinding, FindingAnalysis, EnrichedFinding, BatchReport, BatchReportMetrics
+from models import SecurityFinding, FindingAnalysis, EnrichedFinding, BatchReport, BatchReportMetrics, Priority
 from pipeline.ai_engine import CybersecurityAIEngine
 from schema.grounded_response_schema import GroundedAIResponse
 from schema.normalizer import SecurityEngineNormalizer
 
-# Phase 2 Threat Intelligence & Prioritization Integration
+# Phase 2 Threat Intelligence, Prioritization & Next-Check Suggester Integration
 from ai_advisory.threat_intel.intel_aggregator import ThreatIntelAggregator
 from ai_advisory.prioritization.matrix import PrioritizationEngine
 from ai_advisory.narrative.generator import NarrativeGenerator
+from ai_advisory.next_check.suggester import suggest_next_checks, SuggestedCheck
 from ai_advisory.models import AssetContext, ThreatIntelData, PrioritizationResult
 
 
 class FindingsPipelineRunner:
     """Pipeline orchestrator for loading findings, running AI analysis, and generating reports."""
 
-    def __init__(self, data_path: str = "data/findings.json", provider: Optional[str] = None):
+    def __init__(self, data_path: str = "data/findings.json", provider: Optional[str] = None) -> None:
+        """Initialize pipeline components including AI engine, threat intel, and prioritization."""
         self.data_path = data_path
         self.engine = CybersecurityAIEngine(provider=provider)
         self.advisory_intel = ThreatIntelAggregator()
@@ -93,16 +97,9 @@ class FindingsPipelineRunner:
         intel_dict, prio_dict = self.enrich_threat_intel(finding)
         analysis = await self.engine.analyze_finding(finding, target_model=target_model)
 
-        # Enforce deterministic priority from Phase 2 Threat Intel
-        prio_tier = prio_dict.get("priority_tier", "P1 - High Priority Patch")
-        if "P0" in prio_tier:
-            analysis.suggested_priority = "P0 - Critical"
-        elif "P1" in prio_tier:
-            analysis.suggested_priority = "P1 - High"
-        elif "P2" in prio_tier:
-            analysis.suggested_priority = "P2 - Medium"
-        else:
-            analysis.suggested_priority = "P3 - Low"
+        # Enforce deterministic priority from Phase 2 Threat Intel using Priority enum
+        prio_tier = prio_dict.get("priority_tier", Priority.P1.tier_label)
+        analysis.suggested_priority = Priority.from_str(prio_tier, default=Priority.P1)
 
         # Populate threat intelligence metrics into analysis
         analysis.epss_score = intel_dict.get("epss_score")
@@ -160,11 +157,18 @@ class FindingsPipelineRunner:
             elif hasattr(narrative, "prioritization_justification") and "Operational risk, potential compliance" in (analysis.impact.business_impact or ""):
                 analysis.impact.business_impact = narrative.prioritization_justification
 
+        next_checks: List[SuggestedCheck] = suggest_next_checks(
+            finding,
+            mitre_techniques=analysis.mitre_tactics_techniques,
+        )
+        analysis.next_checks = next_checks
+
         return EnrichedFinding(
             finding=finding,
             analysis=analysis,
             threat_intel=intel_dict,
-            prioritization=prio_dict
+            prioritization=prio_dict,
+            next_checks=next_checks,
         )
 
     async def analyze_grounded(
@@ -174,11 +178,17 @@ class FindingsPipelineRunner:
         enable_guardian: Optional[bool] = None
     ) -> GroundedAIResponse:
         """Run AI processing on a single finding with full deterministic grounding evaluation & Granite Guardian audit."""
-        return await self.engine.analyze_grounded(
+        grounded_res = await self.engine.analyze_grounded(
             finding,
             target_model=target_model,
             enable_guardian=enable_guardian
         )
+        if grounded_res.analysis and not grounded_res.analysis.next_checks:
+            grounded_res.analysis.next_checks = suggest_next_checks(
+                finding,
+                mitre_techniques=grounded_res.analysis.mitre_tactics_techniques,
+            )
+        return grounded_res
 
     async def run_batch(self, findings: Optional[List[SecurityFinding]] = None, max_concurrency: Optional[int] = None) -> BatchReport:
         """Run full AI analysis pipeline over findings and compute aggregate report."""
@@ -194,6 +204,7 @@ class FindingsPipelineRunner:
         sem = asyncio.Semaphore(max_concurrency)
 
         async def _bounded_analyze(f: SecurityFinding) -> EnrichedFinding:
+            """Analyze a single finding under the concurrency semaphore."""
             async with sem:
                 return await self.analyze_single(f)
 
@@ -223,7 +234,7 @@ class FindingsPipelineRunner:
             cat_counts[cat] = cat_counts.get(cat, 0) + 1
 
             if item.analysis:
-                pri = item.analysis.suggested_priority
+                pri = item.analysis.suggested_priority.display_name
                 pri_counts[pri] = pri_counts.get(pri, 0) + 1
 
                 eff = item.analysis.remediation_effort
@@ -319,6 +330,12 @@ class FindingsPipelineRunner:
                     lines.append(a.recommended_remediation.code_sample_patch)
                     lines.append("```")
                 lines.append(f"**Verification Steps**: {a.recommended_remediation.verification_steps}")
+                if a.next_checks:
+                    lines.append("")
+                    lines.append("#### Suggested Next Checks (MITRE ATT&CK)")
+                    for nc in a.next_checks:
+                        mitre_tag = f" ({nc.mitre_technique})" if nc.mitre_technique else ""
+                        lines.append(f"- **`{nc.id}`**{mitre_tag}: {nc.description}")
                 lines.append("")
             lines.append("---")
             lines.append("")
@@ -391,7 +408,7 @@ class FindingsPipelineRunner:
                 <div class="finding-meta">
                     <span><strong>Asset:</strong> {f.asset}</span>
                     <span><strong>Endpoint:</strong> {f.endpoint or f.component or 'N/A'}</span>
-                    <span><strong>Priority:</strong> {a.suggested_priority if a else 'Pending'}</span>
+                    <span><strong>Priority:</strong> {a.suggested_priority.display_name if a else 'Pending'}</span>
                 </div>
                 {analysis_body}
             </div>

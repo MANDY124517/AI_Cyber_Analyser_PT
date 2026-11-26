@@ -4,6 +4,11 @@ Integrating Live EPSS, CISA KEV, SSVC Decision Trees, and Grounded AI Narratives
 """
 
 from .models import (
+    Priority,
+    PRIORITY_DISPLAY_MAP,
+    PRIORITY_TIER_MAP,
+    PRIORITY_RANK_MAP,
+    PRIORITY_SORT_WEIGHT,
     ThreatIntelData,
     AssetContext,
     PrioritizationResult,
@@ -31,9 +36,21 @@ from .models import (
     BatchNextCheckReport,
 )
 from .pipeline import AIAdvisoryPipeline
-from .next_check import NextCheckPipeline, NextCheckRuleEngine, NextCheckAdvisor
+from .next_check import (
+    NextCheckPipeline,
+    NextCheckRuleEngine,
+    NextCheckAdvisor,
+    NextCheckSuggester,
+    SuggestedCheck,
+    suggest_next_checks,
+)
 
 __all__ = [
+    "Priority",
+    "PRIORITY_DISPLAY_MAP",
+    "PRIORITY_TIER_MAP",
+    "PRIORITY_RANK_MAP",
+    "PRIORITY_SORT_WEIGHT",
     "ThreatIntelData",
     "AssetContext",
     "PrioritizationResult",
@@ -62,5 +79,8 @@ __all__ = [
     "NextCheckPipeline",
     "NextCheckRuleEngine",
     "NextCheckAdvisor",
+    "NextCheckSuggester",
+    "SuggestedCheck",
+    "suggest_next_checks",
     "AIAdvisoryPipeline",
 ]
