@@ -157,3 +157,7 @@ class DispatchRequest(BaseModel):
     dry_run: bool = Field(False, description="Simulate dispatch without modifying external systems")
     project_key: Optional[str] = Field(None, description="Jira project key override (e.g., SEC)")
     repo: Optional[str] = Field(None, description="GitHub repository override (e.g., org/repo)")
+    base_branch: Optional[str] = Field(None, description="GitHub PR base branch override (defaults to repo default)")
+    branch_name: Optional[str] = Field(None, description="GitHub PR source branch override")
+    file_path: Optional[str] = Field(None, description="Repository file path for the remediation patch/advisory")
+    draft_pr: bool = Field(True, description="Create GitHub Pull Request as a draft PR")

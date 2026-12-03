@@ -1836,7 +1836,7 @@ const btnRefreshSignoff = document.getElementById('btn-refresh-signoff');
 if (btnOpenSignoff && signoffModal) {
     btnOpenSignoff.addEventListener('click', () => {
         signoffModal.style.display = 'flex';
-        loadSignoffItems();
+        loadSignoffItems(signoffFilterState ? signoffFilterState.value : 'PENDING_REVIEW');
     });
 }
 
@@ -1864,9 +1864,9 @@ if (btnVerifyAudit) {
             const resp = await fetch('/api/advisory/signoff/audit-trail');
             const data = await resp.json();
             if (data.integrity_verified) {
-                alert(`✔ Cryptographic Audit Trail Verified!\nTotal Chained Events: ${data.total_events}\nSHA-256 Hash Chain: Valid`);
+                alert(`Cryptographic Audit Trail Verified.\nTotal Chained Events: ${data.total_events}\nSHA-256 Hash Chain: Valid`);
             } else {
-                alert(`✘ Audit Trail Tampering Detected!\nReason: ${data.integrity_error}`);
+                alert(`Audit Trail Tampering Detected!\nReason: ${data.integrity_error}`);
             }
         } catch (e) {
             alert(`Audit verification failed: ${e.message}`);
@@ -1886,7 +1886,7 @@ async function loadSignoffItems(stateFilter = 'PENDING_REVIEW') {
 
         renderSignoffItems(data.items || []);
     } catch (e) {
-        signoffItemsContainer.innerHTML = `<p style="color: var(--status-critical-text); font-size: 12px;">Error: ${e.message}</p>`;
+        signoffItemsContainer.innerHTML = `<p style="color: var(--status-critical-text); font-size: 12px;">Error: ${escapeHtml(e.message)}</p>`;
     }
 }
 
@@ -1912,6 +1912,29 @@ function renderSignoffItems(items) {
         };
         const stateColor = stateColorMap[item.current_state] || 'var(--text-muted)';
         const editRatioStr = item.edit_distance_ratio !== null ? (item.edit_distance_ratio * 100).toFixed(0) + '%' : '100% (Verbatim)';
+        const effectiveText = item.human_edited_remediation || item.ai_original_remediation || '';
+        const canEdit = item.current_state === 'PENDING_REVIEW' || item.current_state === 'DRAFT';
+
+        const receipts = Array.isArray(item.dispatch_receipts) ? item.dispatch_receipts : [];
+        const receiptsHtml = receipts.length > 0 ? `
+            <div style="display: flex; flex-direction: column; gap: 4px; padding: 8px; background: var(--surface-code); border-radius: 4px; font-size: 11px;">
+                <strong style="color: var(--text-secondary);">Dispatch receipts:</strong>
+                ${receipts.map(rc => {
+                    const safeUrl = (rc.url && /^(https?:\/\/|file:\/\/\/)/.test(rc.url)) ? escapeHtml(rc.url) : '';
+                    const branchInfo = rc.response_metadata && rc.response_metadata.branch_name
+                        ? ` &bull; branch: <code>${escapeHtml(rc.response_metadata.branch_name)}</code>`
+                        : '';
+                    return `
+                        <div style="color: var(--text-secondary);">
+                            <span>[${escapeHtml(rc.target)}]</span>
+                            <strong>${escapeHtml(rc.external_id)}</strong>
+                            <span>(${escapeHtml(rc.status)})</span>${branchInfo}
+                            ${safeUrl ? ` &mdash; <a href="${safeUrl}" target="_blank" rel="noopener noreferrer" style="color: var(--accent);">Open reference</a>` : ''}
+                        </div>
+                    `;
+                }).join('')}
+            </div>
+        ` : '';
 
         card.innerHTML = `
             <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--hairline); padding-bottom: 8px;">
@@ -1927,45 +1950,100 @@ function renderSignoffItems(items) {
             </div>
 
             <div style="font-size: 11.5px; color: var(--text-secondary);">
-                <div><strong>Effective Remediation:</strong></div>
-                <pre style="background: var(--surface-code); padding: 8px; border-radius: 4px; font-size: 11px; margin-top: 4px; white-space: pre-wrap;">${escapeHtml(item.human_edited_remediation || item.ai_original_remediation)}</pre>
+                <div><strong>${canEdit ? 'Review & Edit Remediation Proposal:' : 'Effective Remediation:'}</strong></div>
+                ${canEdit
+                    ? `<textarea class="form-control signoff-edit-textarea" rows="5" style="width: 100%; background: var(--surface-code); color: var(--text-primary); border: 1px solid var(--hairline); border-radius: 4px; font-family: var(--font-mono); font-size: 11px; margin-top: 4px; padding: 8px; resize: vertical;">${escapeHtml(effectiveText)}</textarea>`
+                    : `<pre style="background: var(--surface-code); padding: 8px; border-radius: 4px; font-size: 11px; margin-top: 4px; white-space: pre-wrap;">${escapeHtml(effectiveText)}</pre>`
+                }
             </div>
 
-            <div style="display: flex; justify-content: space-between; align-items: center; font-size: 11px; color: var(--text-muted); padding-top: 6px;">
+            ${receiptsHtml}
+
+            <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 11px; color: var(--text-muted); padding-top: 6px;">
                 <div>
-                    Analyst: <strong>${escapeHtml(item.analyst_id || 'Unassigned')}</strong> &bull; Edit Alignment: <strong>${editRatioStr}</strong>
+                    Analyst: <strong>${escapeHtml(item.analyst_id || 'Unassigned')}</strong> &bull; Edit alignment: <strong>${escapeHtml(editRatioStr)}</strong>
+                    ${item.rejection_reason ? ` &bull; Rejection: <strong>${escapeHtml(item.rejection_reason)}</strong>` : ''}
                 </div>
-                <div style="display: flex; gap: 6px;">
+                <div style="display: flex; gap: 6px; flex-wrap: wrap; align-items: center;">
+                    ${item.current_state === 'DRAFT' ? `
+                        <button class="btn btn-secondary btn-xs btn-act-submit">Submit for review</button>
+                        <button class="btn btn-secondary btn-xs btn-act-reject" style="color: var(--status-critical-text);">Reject</button>
+                    ` : ''}
                     ${item.current_state === 'PENDING_REVIEW' ? `
-                        <button class="btn btn-secondary btn-xs btn-act-approve" style="color: var(--status-low-text);">✔ Approve</button>
-                        <button class="btn btn-secondary btn-xs btn-act-reject" style="color: var(--status-critical-text);">✘ Reject</button>
+                        <button class="btn btn-secondary btn-xs btn-act-approve" style="color: var(--status-low-text);">Approve</button>
+                        <button class="btn btn-secondary btn-xs btn-act-reject" style="color: var(--status-critical-text);">Reject</button>
+                    ` : ''}
+                    ${item.current_state === 'REJECTED' ? `
+                        <button class="btn btn-secondary btn-xs btn-act-reopen">Reopen for review</button>
                     ` : ''}
                     ${item.current_state === 'APPROVED' ? `
-                        <button class="btn btn-primary btn-xs btn-act-dispatch">🚀 Dispatch to Jira / GitHub</button>
+                        <select class="form-control dispatch-target-select" style="width: 140px; font-size: 11px; padding: 3px 6px;">
+                            <option value="JIRA">Jira</option>
+                            <option value="GITHUB_PR">GitHub PR</option>
+                            <option value="GITHUB_ISSUE">GitHub Issue</option>
+                            <option value="SERVICENOW">ServiceNow</option>
+                            <option value="MOCK_EXPORT">Mock Export</option>
+                        </select>
+                        <input type="text" class="form-control dispatch-scope-input" placeholder="Repo org/repo or Jira key" style="width: 165px; font-size: 11px; padding: 3px 6px;" />
+                        <label style="display: inline-flex; align-items: center; gap: 4px; font-size: 11px; cursor: pointer;">
+                            <input type="checkbox" class="dispatch-dryrun-check" checked /> Dry-run
+                        </label>
+                        <button class="btn btn-primary btn-xs btn-act-dispatch">Dispatch</button>
+                        <button class="btn btn-secondary btn-xs btn-act-reopen">Revoke approval</button>
                     ` : ''}
                     ${item.current_state === 'DISPATCHED' ? `
-                        <span style="color: var(--status-low-text); font-weight: 500;">✓ Dispatched (${item.dispatch_receipts.length} receipt(s))</span>
+                        <span style="color: var(--status-low-text); font-weight: 500;">Dispatched (${receipts.length} receipt(s))</span>
                     ` : ''}
                 </div>
             </div>
         `;
 
-        // Wire Action Buttons
-        const btnApprove = card.querySelector('.btn-act-approve');
-        if (btnApprove) {
-            btnApprove.addEventListener('click', async () => {
-                const analyst = prompt('Enter your analyst email/handle for sign-off:', 'lead-analyst@corp.internal');
+        const btnSubmit = card.querySelector('.btn-act-submit');
+        if (btnSubmit) {
+            btnSubmit.addEventListener('click', async () => {
+                const analyst = prompt('Enter analyst email/handle:', item.analyst_id || 'lead-analyst@corp.internal');
                 if (!analyst) return;
-                const notes = prompt('Enter triage notes (optional):', 'Verified against production build');
                 try {
                     const resp = await fetch(`/api/advisory/signoff/${encodeURIComponent(item.item_id)}/transition`, {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({
-                            target_state: 'APPROVED',
-                            analyst_id: analyst,
-                            notes: notes || undefined
+                            target_state: 'PENDING_REVIEW',
+                            analyst_id: analyst
                         })
+                    });
+                    if (!resp.ok) {
+                        const err = await resp.json();
+                        throw new Error(err.detail || 'Submission failed');
+                    }
+                    loadSignoffItems(signoffFilterState ? signoffFilterState.value : '');
+                } catch (e) {
+                    alert(`Submission failed: ${e.message}`);
+                }
+            });
+        }
+
+        const btnApprove = card.querySelector('.btn-act-approve');
+        if (btnApprove) {
+            btnApprove.addEventListener('click', async () => {
+                const analyst = prompt('Enter your analyst email/handle for sign-off:', item.analyst_id || 'lead-analyst@corp.internal');
+                if (!analyst) return;
+                const notes = prompt('Enter triage notes (optional):', 'Verified against production build');
+                const textarea = card.querySelector('.signoff-edit-textarea');
+                const editedText = textarea ? textarea.value : null;
+                const payload = {
+                    target_state: 'APPROVED',
+                    analyst_id: analyst,
+                    notes: notes || undefined
+                };
+                if (editedText !== null && editedText.trim() && editedText.trim() !== (item.ai_original_remediation || '').trim()) {
+                    payload.edited_remediation = editedText;
+                }
+                try {
+                    const resp = await fetch(`/api/advisory/signoff/${encodeURIComponent(item.item_id)}/transition`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(payload)
                     });
                     if (!resp.ok) {
                         const err = await resp.json();
@@ -1981,9 +2059,9 @@ function renderSignoffItems(items) {
         const btnReject = card.querySelector('.btn-act-reject');
         if (btnReject) {
             btnReject.addEventListener('click', async () => {
-                const analyst = prompt('Enter your analyst email/handle:', 'lead-analyst@corp.internal');
+                const analyst = prompt('Enter your analyst email/handle:', item.analyst_id || 'lead-analyst@corp.internal');
                 if (!analyst) return;
-                const reason = prompt('Rejection Reason (FALSE_POSITIVE, DUPLICATE_REPORT, COMPENSATING_CONTROL_ACTIVE, RISK_ACCEPTED):', 'FALSE_POSITIVE');
+                const reason = prompt('Rejection Reason (FALSE_POSITIVE, DUPLICATE_REPORT, COMPENSATING_CONTROL_ACTIVE, RISK_ACCEPTED, OUT_OF_SCOPE, OTHER):', 'FALSE_POSITIVE');
                 if (!reason) return;
                 const notes = prompt('Enter justification notes:', 'Confirmed false positive');
                 try {
@@ -2008,28 +2086,72 @@ function renderSignoffItems(items) {
             });
         }
 
+        const btnReopen = card.querySelector('.btn-act-reopen');
+        if (btnReopen) {
+            btnReopen.addEventListener('click', async () => {
+                const analyst = prompt('Enter your analyst email/handle:', item.analyst_id || 'lead-analyst@corp.internal');
+                if (!analyst) return;
+                const notes = prompt('Reason for returning item to review queue (optional):', 'Re-evaluating proposal');
+                try {
+                    const resp = await fetch(`/api/advisory/signoff/${encodeURIComponent(item.item_id)}/transition`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            target_state: 'PENDING_REVIEW',
+                            analyst_id: analyst,
+                            notes: notes || undefined
+                        })
+                    });
+                    if (!resp.ok) {
+                        const err = await resp.json();
+                        throw new Error(err.detail || 'Reopen failed');
+                    }
+                    loadSignoffItems(signoffFilterState ? signoffFilterState.value : '');
+                } catch (e) {
+                    alert(`Reopen failed: ${e.message}`);
+                }
+            });
+        }
+
         const btnDispatch = card.querySelector('.btn-act-dispatch');
         if (btnDispatch) {
             btnDispatch.addEventListener('click', async () => {
-                const target = prompt('Enter target destination (JIRA, GITHUB_ISSUE, SERVICENOW, MOCK_EXPORT):', 'JIRA');
-                if (!target) return;
+                const targetSelect = card.querySelector('.dispatch-target-select');
+                const scopeInput = card.querySelector('.dispatch-scope-input');
+                const dryRunCheck = card.querySelector('.dispatch-dryrun-check');
+                const target = targetSelect ? targetSelect.value : 'JIRA';
+                const scopeVal = scopeInput ? scopeInput.value.trim() : '';
+                const dryRun = dryRunCheck ? dryRunCheck.checked : false;
+
+                const bodyPayload = {
+                    item_id: item.item_id,
+                    target,
+                    analyst_id: item.analyst_id || 'lead-analyst@corp.internal',
+                    dry_run: dryRun
+                };
+                if (scopeVal) {
+                    if (target === 'GITHUB_PR' || target === 'GITHUB_ISSUE') {
+                        bodyPayload.repo = scopeVal;
+                    } else if (target === 'JIRA') {
+                        bodyPayload.project_key = scopeVal;
+                    }
+                }
+
                 try {
                     const resp = await fetch('/api/advisory/dispatch', {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({
-                            item_id: item.item_id,
-                            target: target.trim().toUpperCase(),
-                            analyst_id: item.analyst_id || 'lead-analyst@corp.internal',
-                            dry_run: false
-                        })
+                        body: JSON.stringify(bodyPayload)
                     });
                     if (!resp.ok) {
                         const err = await resp.json();
                         throw new Error(err.detail || 'Dispatch failed');
                     }
                     const receipt = await resp.json();
-                    alert(`🚀 Successfully dispatched to ${receipt.target}!\nExternal Ref: ${receipt.external_id}\nStatus: ${receipt.status}`);
+                    const branchSummary = receipt.response_metadata && receipt.response_metadata.branch_name
+                        ? `\nBranch: ${receipt.response_metadata.branch_name}`
+                        : '';
+                    alert(`Dispatched to ${receipt.target}\nExternal Ref: ${receipt.external_id}\nStatus: ${receipt.status}${branchSummary}`);
                     loadSignoffItems(signoffFilterState ? signoffFilterState.value : '');
                 } catch (e) {
                     alert(`Dispatch failed: ${e.message}`);

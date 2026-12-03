@@ -197,11 +197,16 @@ class FindingAnalysis(BaseModel):
         if not isinstance(data, dict):
             return data
         
+        raw_dict = dict(data)
+        for sub_field in ("impact", "recommended_remediation"):
+            if isinstance(raw_dict.get(sub_field), BaseModel):
+                raw_dict[sub_field] = raw_dict[sub_field].model_dump()
+
         try:
             from pipeline.json_repair import _normalize_analysis_dict
-            normalized = _normalize_analysis_dict(dict(data))
+            normalized = _normalize_analysis_dict(raw_dict)
         except Exception:
-            normalized = dict(data)
+            normalized = raw_dict
         
         # Normalize key aliases
         if "explanation" not in normalized:

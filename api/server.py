@@ -5,7 +5,7 @@ import sys
 import json
 import time
 import logging
-from typing import List, Dict, Any, Optional, Callable, Awaitable
+from typing import List, Dict, Any, Optional, Callable, Awaitable, Tuple
 
 # Ensure project root is in sys.path
 PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
@@ -749,37 +749,58 @@ async def generate_next_checks_batch(
 # ==============================================================================
 # Milestone 5: Human-in-the-Loop Sign-off & Enterprise Dispatch Endpoints
 # ==============================================================================
+def _build_finding_signoff_payload(item: EnrichedFinding) -> Tuple[str, Dict[str, Any]]:
+    """Build deterministic sign-off remediation text and context metadata from an EnrichedFinding."""
+    remediation_text = "Apply security patch or configuration update per advisory instructions."
+    code_patch: Optional[str] = None
+    if item.analysis and item.analysis.recommended_remediation:
+        rec = item.analysis.recommended_remediation
+        code_patch = rec.code_sample_patch
+        remediation_text = (
+            f"SHORT TERM:\n{rec.immediate_mitigation}\n\n"
+            f"LONG TERM:\n{rec.permanent_fix}\n\n"
+            f"PATCH/CONFIG CODE:\n{code_patch or 'None'}"
+        )
+
+    meta: Dict[str, Any] = {
+        "asset": item.finding.asset,
+        "cve_id": item.finding.cve_id,
+        "endpoint": item.finding.endpoint,
+        "component": item.finding.component,
+        "category": item.finding.category,
+        "composite_risk_score": (item.prioritization or {}).get("composite_risk_score"),
+        "ssvc_decision": (item.prioritization or {}).get("ssvc_decision"),
+        "suggested_priority": (
+            item.analysis.suggested_priority.value
+            if item.analysis and item.analysis.suggested_priority
+            else None
+        ),
+        "code_sample_patch": code_patch,
+    }
+    return remediation_text, meta
+
+
+def _sync_finding_signoff(fid: str, item: EnrichedFinding) -> None:
+    """Incrementally register or refresh a single finding in the sign-off registry."""
+    remediation_text, meta = _build_finding_signoff_payload(item)
+    dispatch_service.upsert_pending_proposal(
+        item_id=fid,
+        item_type=ItemType.FINDING,
+        title=item.finding.title,
+        severity=item.finding.severity,
+        ai_original_remediation=remediation_text,
+        context_metadata=meta,
+        auto_submit_for_review=True,
+    )
+
+
 def _populate_default_signoff_items() -> None:
-    """Seed signoff records from findings, clusters, and attack paths if empty."""
+    """Incrementally sync findings, correlation clusters, and attack paths into the signoff registry."""
     _init_default_findings()
-    if dispatch_service.list_records():
-        return
 
     # 1. Findings
     for fid, item in state.items():
-        remediation_text = "Apply security patch or configuration update per advisory instructions."
-        if item.analysis and item.analysis.remediation:
-            remediation_text = (
-                f"SHORT TERM:\n{item.analysis.remediation.short_term}\n\n"
-                f"LONG TERM:\n{item.analysis.remediation.long_term}\n\n"
-                f"PATCH/CONFIG CODE:\n{item.analysis.remediation.code_snippet or 'None'}"
-            )
-        dispatch_service.register_item(
-            item_id=fid,
-            item_type=ItemType.FINDING,
-            title=item.finding.title,
-            severity=item.finding.severity,
-            ai_original_remediation=remediation_text,
-            context_metadata={
-                "asset": item.finding.asset,
-                "cve_id": item.finding.cve_id,
-                "endpoint": item.finding.endpoint,
-                "category": item.finding.category,
-                "composite_risk_score": (item.prioritization or {}).get("composite_risk_score"),
-                "ssvc_decision": (item.prioritization or {}).get("ssvc_decision")
-            },
-            auto_submit_for_review=True
-        )
+        _sync_finding_signoff(fid, item)
 
     # 2. Clusters
     for cid, cluster in correlation_clusters.items():
@@ -787,7 +808,7 @@ def _populate_default_signoff_items() -> None:
             cluster.narrative.unified_remediation_strategy
             if cluster.narrative else "Apply unified patch across all member services."
         )
-        dispatch_service.register_item(
+        dispatch_service.upsert_pending_proposal(
             item_id=cid,
             item_type=ItemType.CORRELATION_CLUSTER,
             title=cluster.title,
@@ -799,9 +820,9 @@ def _populate_default_signoff_items() -> None:
                 "affected_component": cluster.affected_component,
                 "root_cause_type": cluster.root_cause_type,
                 "max_composite_risk": cluster.max_composite_risk,
-                "highest_ssvc_decision": cluster.highest_ssvc_decision
+                "highest_ssvc_decision": cluster.highest_ssvc_decision,
             },
-            auto_submit_for_review=True
+            auto_submit_for_review=True,
         )
 
     # 3. Attack Paths
@@ -812,7 +833,7 @@ def _populate_default_signoff_items() -> None:
             f"ACTION:\n"
             f"{path.narrative.choke_point_action if path.narrative else 'Sever ingress exposure immediately.'}"
         )
-        dispatch_service.register_item(
+        dispatch_service.upsert_pending_proposal(
             item_id=pid,
             item_type=ItemType.ATTACK_PATH,
             title=path.title,
@@ -823,9 +844,9 @@ def _populate_default_signoff_items() -> None:
                 "choke_point_finding_id": path.choke_point_finding_id,
                 "choke_point_asset": path.choke_point_asset,
                 "choke_point_rationale": path.choke_point_rationale,
-                "composite_path_score": path.composite_path_score
+                "composite_path_score": path.composite_path_score,
             },
-            auto_submit_for_review=True
+            auto_submit_for_review=True,
         )
 
 

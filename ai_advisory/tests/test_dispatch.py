@@ -8,7 +8,9 @@ enterprise connectors, and FastAPI REST endpoints.
 import os
 import json
 import tempfile
+import threading
 import unittest
+from unittest.mock import MagicMock, patch
 import pytest
 from fastapi.testclient import TestClient
 
@@ -304,6 +306,127 @@ class TestDispatchServiceAndConnectors(unittest.TestCase):
         is_valid, err = self.service.verify_audit_log()
         self.assertTrue(is_valid)
 
+    def test_dispatch_github_pr_dry_run_and_live(self):
+        self.service.register_item(
+            item_id="SEC-PR-01",
+            item_type=ItemType.FINDING,
+            title="SQL Injection in Login Endpoint",
+            severity="CRITICAL",
+            ai_original_remediation="Use parameterized prepared statements for SQL queries.",
+            context_metadata={
+                "cve_id": "CVE-2025-1001",
+                "asset": "auth-api",
+                "code_sample_patch": "--- a/auth/login.py\n+++ b/auth/login.py\n-cursor.execute(f'SELECT * FROM users WHERE id={uid}')\n+cursor.execute('SELECT * FROM users WHERE id = %s', (uid,))"
+            },
+            auto_submit_for_review=True,
+        )
+        self.service.transition_record(
+            "SEC-PR-01",
+            TransitionRequest(target_state=ReviewState.APPROVED, analyst_id="appsec@corp.com"),
+        )
+
+        # 1. Dry-run GITHUB_PR dispatch
+        dry_receipt = self.service.dispatch_record(
+            DispatchRequest(
+                item_id="SEC-PR-01",
+                target=DispatchTarget.GITHUB_PR,
+                analyst_id="appsec@corp.com",
+                dry_run=True,
+                repo="acme/security-app",
+                base_branch="main",
+                file_path="patches/sec-pr-01.diff",
+            )
+        )
+        self.assertEqual(dry_receipt.target, DispatchTarget.GITHUB_PR)
+        self.assertEqual(dry_receipt.status, "DRY_RUN")
+        self.assertEqual(dry_receipt.external_id, "DRYRUN-GH-PR-SEC-PR-01")
+        self.assertIn("/pull/", dry_receipt.url)
+        self.assertEqual(dry_receipt.response_metadata["base_branch"], "main")
+        self.assertTrue(dry_receipt.response_metadata["branch_name"].startswith("remediation/"))
+        self.assertEqual(dry_receipt.response_metadata["file_path"], "patches/sec-pr-01.diff")
+        self.assertIn("cursor.execute", dry_receipt.response_metadata["patch_preview"])
+
+        # 2. Live GITHUB_PR flow with mocked httpx.Client
+        mock_client = MagicMock()
+        mock_client.__enter__.return_value = mock_client
+        mock_client.__exit__.return_value = False
+
+        ref_get = MagicMock(is_success=True)
+        ref_get.json.return_value = {"object": {"sha": "abc123base"}}
+        existing_get = MagicMock(is_success=False, status_code=404)
+        mock_client.get.side_effect = [ref_get, existing_get]
+
+        branch_post = MagicMock()
+        pr_post = MagicMock()
+        pr_post.json.return_value = {
+            "number": 42,
+            "html_url": "https://github.com/acme/security-app/pull/42",
+        }
+        mock_client.post.side_effect = [branch_post, pr_post]
+
+        content_put = MagicMock()
+        mock_client.put.return_value = content_put
+
+        connector = GitHubDispatchConnector(
+            target=DispatchTarget.GITHUB_PR,
+            github_token="ghp_test_token",
+            repository="acme/security-app",
+        )
+        rec = self.service.get_record("SEC-PR-01")
+        with patch("ai_advisory.dispatch.connectors.github_connector.httpx.Client", return_value=mock_client):
+            live_receipt = connector.dispatch(
+                rec,
+                dry_run=False,
+                base_branch="main",
+                branch_name="remediation/cve-2025-1001-sqli",
+                file_path="patches/sec-pr-01.diff",
+                draft_pr=False,
+            )
+
+        self.assertEqual(live_receipt.status, "SUCCESS")
+        self.assertEqual(live_receipt.external_id, "PR #42")
+        self.assertEqual(live_receipt.url, "https://github.com/acme/security-app/pull/42")
+        self.assertEqual(live_receipt.response_metadata["branch_name"], "remediation/cve-2025-1001-sqli")
+        self.assertEqual(mock_client.post.call_count, 2)
+        self.assertEqual(mock_client.put.call_count, 1)
+
+    def test_concurrent_transitions_preserve_hash_chain_and_records(self):
+        for i in range(10):
+            self.service.register_item(
+                item_id=f"CONC-{i:02d}",
+                item_type=ItemType.FINDING,
+                title=f"Finding {i}",
+                severity="HIGH",
+                ai_original_remediation=f"Remediation {i}",
+                auto_submit_for_review=True,
+            )
+
+        errors = []
+
+        def approve_worker(idx: int) -> None:
+            try:
+                self.service.transition_record(
+                    f"CONC-{idx:02d}",
+                    TransitionRequest(
+                        target_state=ReviewState.APPROVED,
+                        analyst_id=f"analyst-{idx}@corp.com",
+                    ),
+                )
+            except Exception as exc:
+                errors.append(exc)
+
+        threads = [threading.Thread(target=approve_worker, args=(i,)) for i in range(10)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+
+        self.assertEqual(errors, [])
+        is_valid, err = self.service.verify_audit_log()
+        self.assertTrue(is_valid, msg=f"Audit chain corrupted: {err}")
+        reloaded = DispatchService(storage_path=self.storage_path, audit_log_path=self.audit_path)
+        self.assertEqual(len(reloaded.list_records(state=ReviewState.APPROVED)), 10)
+
 
 class TestDispatchRestAPI(unittest.TestCase):
     """Test FastAPI REST endpoints for Milestone 5."""
@@ -372,3 +495,110 @@ class TestDispatchRestAPI(unittest.TestCase):
         audit_data = resp.json()
         self.assertTrue(audit_data["integrity_verified"])
         self.assertGreater(audit_data["total_events"], 0)
+
+    def test_populate_signoff_handles_recommended_remediation_and_incremental_sync(self):
+        import api.server as srv
+        from models import EnrichedFinding, FindingAnalysis, ImpactAnalysis, RemediationPlan, SecurityFinding
+
+        temp_dir = tempfile.TemporaryDirectory()
+        orig_dispatch = srv.dispatch_service
+        orig_state = dict(srv.state)
+        try:
+            isolated_service = DispatchService(
+                storage_path=os.path.join(temp_dir.name, "signoff.json"),
+                audit_log_path=os.path.join(temp_dir.name, "audit.jsonl"),
+            )
+            srv.dispatch_service = isolated_service
+
+            # Seed one pre-existing record to prove _populate_default_signoff_items syncs new items
+            isolated_service.register_item(
+                item_id="EXISTING-001",
+                item_type=ItemType.FINDING,
+                title="Existing",
+                severity="LOW",
+                ai_original_remediation="Old plan",
+                auto_submit_for_review=True,
+            )
+
+            finding = SecurityFinding(
+                id="NEW-ANALYZED-01",
+                title="Analyzed Finding",
+                category="SQL Injection",
+                severity="CRITICAL",
+                asset="billing-api",
+                component="db/queries.py",
+                timestamp="2026-12-03T10:00:00Z",
+            )
+            analysis = FindingAnalysis(
+                explanation="SQL injection explanation",
+                impact=ImpactAnalysis(
+                    technical_impact="DB read/write",
+                    business_impact="Data breach",
+                    blast_radius="Billing DB",
+                ),
+                evidence_interpretation="Confirmed payload trace",
+                recommended_remediation=RemediationPlan(
+                    immediate_mitigation="Enable WAF SQLi rule",
+                    permanent_fix="Parameterize SQL query",
+                    code_sample_patch="cursor.execute('SELECT * FROM t WHERE id=%s', (id,))",
+                    verification_steps="Run SQLi regression test",
+                ),
+                executive_summary="Critical SQLi in billing-api.",
+                developer_oriented_explanation="Replace string formatting with bound parameters.",
+                confidence_reasoning="Direct payload evidence.",
+                confidence_score=0.95,
+                confidence_rating="HIGH",
+                remediation_effort="Medium",
+                suggested_priority="P0 - Immediate Action",
+            )
+            srv.state["NEW-ANALYZED-01"] = EnrichedFinding(finding=finding, analysis=analysis)
+
+            srv._populate_default_signoff_items()
+            rec = isolated_service.get_record("NEW-ANALYZED-01")
+            self.assertIsNotNone(rec)
+            self.assertIn("Enable WAF SQLi rule", rec.ai_original_remediation)
+            self.assertIn("Parameterize SQL query", rec.ai_original_remediation)
+            self.assertEqual(
+                rec.context_metadata.get("code_sample_patch"),
+                "cursor.execute('SELECT * FROM t WHERE id=%s', (id,))",
+            )
+            self.assertIsNotNone(isolated_service.get_record("EXISTING-001"))
+        finally:
+            srv.dispatch_service = orig_dispatch
+            srv.state.clear()
+            srv.state.update(orig_state)
+            temp_dir.cleanup()
+
+    def test_api_github_pr_dry_run_dispatch(self):
+        from api.server import dispatch_service
+        rec_id = "TEST-API-PR-001"
+        dispatch_service.register_item(
+            item_id=rec_id,
+            item_type=ItemType.FINDING,
+            title="API Test PR Dispatch",
+            severity="HIGH",
+            ai_original_remediation="Apply patch snippet",
+            context_metadata={"code_sample_patch": "-old\n+new"},
+            auto_submit_for_review=True,
+        )
+        self.client.post(
+            f"/api/advisory/signoff/{rec_id}/transition",
+            json={"target_state": "APPROVED", "analyst_id": "test-analyst@corp.com"},
+        )
+        resp = self.client.post(
+            "/api/advisory/dispatch",
+            json={
+                "item_id": rec_id,
+                "target": "GITHUB_PR",
+                "analyst_id": "test-analyst@corp.com",
+                "dry_run": True,
+                "repo": "acme/security-repo",
+                "base_branch": "main",
+            },
+        )
+        self.assertEqual(resp.status_code, 200)
+        receipt = resp.json()
+        self.assertEqual(receipt["target"], "GITHUB_PR")
+        self.assertEqual(receipt["status"], "DRY_RUN")
+        self.assertIn("DRYRUN-GH-PR", receipt["external_id"])
+        self.assertIn("branch_name", receipt["response_metadata"])

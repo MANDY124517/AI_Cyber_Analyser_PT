@@ -735,6 +735,19 @@ def cmd_signoff(args: argparse.Namespace) -> None:
         except Exception as e:
             console.print(f"\n[bold red]✘ Rejection failed:[/] {e}")
 
+    elif action == "reopen":
+        try:
+            req = TransitionRequest(
+                target_state=ReviewState.PENDING_REVIEW,
+                analyst_id=args.analyst,
+                notes=args.notes,
+            )
+            rec = service.transition_record(args.id, req)
+            console.print(f"\n[bold green]✔ Successfully moved {rec.item_id} to {rec.current_state.value}.[/]")
+            console.print(f"  Analyst: [cyan]{rec.analyst_id}[/]")
+        except Exception as e:
+            console.print(f"\n[bold red]✘ Reopen failed:[/] {e}")
+
     elif action == "audit-verify":
         is_valid, err = service.verify_audit_log()
         events = service.get_audit_trail(limit=1000)
@@ -760,7 +773,11 @@ def cmd_dispatch(args: argparse.Namespace) -> None:
         analyst_id=args.analyst or "security-analyst@corp.internal",
         dry_run=args.dry_run,
         project_key=args.project,
-        repo=args.repo
+        repo=args.repo,
+        base_branch=getattr(args, "base_branch", None),
+        branch_name=getattr(args, "branch_name", None),
+        file_path=getattr(args, "file_path", None),
+        draft_pr=not getattr(args, "ready", False),
     )
 
     try:
@@ -771,6 +788,12 @@ def cmd_dispatch(args: argparse.Namespace) -> None:
         console.print(f"  Target: [magenta]{receipt.target.value}[/]")
         console.print(f"  External Ref: [bold cyan]{receipt.external_id}[/]")
         console.print(f"  Direct Link: [blue]{receipt.url or 'N/A'}[/]")
+        if receipt.response_metadata.get("branch_name"):
+            console.print(
+                f"  PR Branch: [green]{receipt.response_metadata['branch_name']}[/] "
+                f"(base: {receipt.response_metadata.get('base_branch', 'main')}, "
+                f"file: {receipt.response_metadata.get('file_path', 'N/A')})"
+            )
         console.print(f"  Dispatched By: {receipt.dispatched_by} at {receipt.dispatched_at}\n")
     except StateTransitionError as e:
         console.print(f"\n[bold red]✘ Dispatch Refused by Safety State Machine:[/] {e}\n")
@@ -878,6 +901,12 @@ def main() -> None:
     so_rej.add_argument("--reason", required=True, choices=["FALSE_POSITIVE", "DUPLICATE_REPORT", "COMPENSATING_CONTROL_ACTIVE", "RISK_ACCEPTED", "OUT_OF_SCOPE", "OTHER"], help="Structured rejection reason")
     so_rej.add_argument("--notes", default=None, help="Justification notes for rejection")
 
+    # signoff reopen
+    so_reopen = signoff_sub.add_parser("reopen", help="Submit a DRAFT or reopen a REJECTED/APPROVED proposal into PENDING_REVIEW")
+    so_reopen.add_argument("id", help="Item ID (e.g. SEC-001, CLU-001)")
+    so_reopen.add_argument("--analyst", required=True, help="Analyst email or SSO identity")
+    so_reopen.add_argument("--notes", default=None, help="Notes explaining why the item is submitted/reopened")
+
     # signoff audit-verify
     signoff_sub.add_parser("audit-verify", help="Cryptographically verify the SHA-256 hash chain of the audit log")
 
@@ -891,6 +920,10 @@ def main() -> None:
     p_disp.add_argument("--dry-run", action="store_true", help="Perform dry-run simulation without modifying external systems")
     p_disp.add_argument("--project", default=None, help="Jira project key override (e.g. SEC)")
     p_disp.add_argument("--repo", default=None, help="GitHub repository override (e.g. org/repo)")
+    p_disp.add_argument("--base-branch", default=None, help="GitHub PR base branch override (e.g. main)")
+    p_disp.add_argument("--branch-name", default=None, help="GitHub PR source branch name override")
+    p_disp.add_argument("--file-path", default=None, help="Repository path for committed patch/remediation file")
+    p_disp.add_argument("--ready", action="store_true", help="Mark GitHub PR ready for review (default creates a draft PR)")
     p_disp.set_defaults(func=cmd_dispatch)
 
     args = parser.parse_args()
