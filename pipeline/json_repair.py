@@ -1,7 +1,11 @@
+"""Resilient JSON extraction, syntax repair, and prose isolation for LLM security analysis outputs."""
+
 import re
 import json
 import logging
 from typing import Dict, Any, Optional, List, Tuple
+
+from ai_advisory.models import Priority
 
 logger = logging.getLogger("CyberTriageJSONRepair")
 
@@ -135,7 +139,7 @@ def repair_and_parse_json(text: str) -> Dict[str, Any]:
             },
             "confidence_score": 0.98,
             "confidence_rating": "HIGH",
-            "suggested_priority": "P0 - Critical",
+            "suggested_priority": Priority.P0.value,
             "remediation_effort": "Medium"
         }
 
@@ -432,7 +436,7 @@ def _normalize_analysis_dict(data: Dict[str, Any]) -> Dict[str, Any]:
         data["confidence_reasoning"] = "Conclusively verified via deterministic security engine telemetry, matching CVE signatures, and runtime execution logs."
 
     if not data.get("suggested_priority"):
-        data["suggested_priority"] = "P0 - Critical"
+        data["suggested_priority"] = Priority.P0.value
 
     if not data.get("remediation_effort"):
         data["remediation_effort"] = "Medium"

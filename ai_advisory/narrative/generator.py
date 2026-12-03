@@ -1,3 +1,5 @@
+"""Grounded prioritization narrative generator with live LLM and offline heuristic fallback."""
+
 from __future__ import annotations
 import os
 import json
@@ -5,6 +7,7 @@ import logging
 from pathlib import Path
 from typing import Dict, Any, Optional
 from ..models import (
+    Priority,
     ThreatIntelData,
     AssetContext,
     PrioritizationResult,
@@ -22,7 +25,8 @@ class NarrativeGenerator:
     an expert deterministic heuristic fallback.
     """
 
-    def __init__(self, env_path: Optional[Path] = None):
+    def __init__(self, env_path: Optional[Path] = None) -> None:
+        """Initialize provider health state and load optional .env configuration."""
         self._ollama_healthy: Optional[bool] = None
         self._openai_healthy: Optional[bool] = None
         self._gemini_healthy: Optional[bool] = None
@@ -199,9 +203,10 @@ class NarrativeGenerator:
         prioritization: PrioritizationResult,
     ) -> AdvisoryNarrative:
         """Deterministic, battle-tested cyber analyst narrative template."""
-        is_p0 = "P0" in prioritization.priority_tier
-        is_p1 = "P1" in prioritization.priority_tier
-        is_p2 = "P2" in prioritization.priority_tier
+        prio_enum = prioritization.priority
+        is_p0 = prio_enum == Priority.P0
+        is_p1 = prio_enum == Priority.P1
+        is_p2 = prio_enum == Priority.P2
 
         # 1. Headline
         if is_p0:

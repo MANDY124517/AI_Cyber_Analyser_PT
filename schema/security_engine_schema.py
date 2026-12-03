@@ -90,6 +90,7 @@ class NormalizedSecurityFinding(BaseModel):
     @field_validator("cve_id")
     @classmethod
     def validate_cve(cls, v: Optional[str]) -> Optional[str]:
+        """Validate and normalize CVE identifiers against the CVE-YYYY-NNNN+ pattern."""
         if v:
             import re
             cleaned = v.strip().upper()

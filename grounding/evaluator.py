@@ -22,7 +22,8 @@ class GroundingEvaluator:
     Core deterministic security grounding and hallucination evaluation engine.
     """
 
-    def __init__(self, grounding_threshold: float = 0.85):
+    def __init__(self, grounding_threshold: float = 0.85) -> None:
+        """Initialize grounding evaluator with a minimum passing score threshold."""
         self.grounding_threshold = grounding_threshold
 
     def extract_atomic_claims(self, analysis: FindingAnalysis) -> List[str]:

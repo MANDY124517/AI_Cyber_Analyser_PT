@@ -3,9 +3,9 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>CyberTriage | Enterprise Security Finding Triage & Remediation Console</title>
+    <title>CyberTriage | Security Finding Triage & Advisory Console</title>
     <meta name="description" content="Operational AI-assisted security finding triage, root cause analysis, and automated remediation console for cybersecurity analysts and engineering teams.">
-    <link rel="stylesheet" href="styles.css?v=2.3.2">
+    <link rel="stylesheet" href="styles.css?v=3.2.0">
 </head>
 <body>
     <div class="app-shell">
@@ -18,10 +18,8 @@
                     </span>
                 </div>
                 <div class="brand-heading">
-                    <div class="brand-title">
-                        CyberTriage <span class="brand-env-tag">SOC Console</span>
-                    </div>
-                    <span class="brand-subtitle">Automated Security Finding Intelligence & Remediation Engine</span>
+                    <span class="brand-title">CyberTriage</span>
+                    <span class="brand-env-tag">Console</span>
                 </div>
             </div>
 
@@ -29,51 +27,113 @@
             <div class="system-telemetry-status">
                 <div class="telemetry-node">
                     <span class="status-dot idle" id="engine-status-dot"></span>
-                    <span id="engine-status-text">Pipeline: Ready</span>
+                    <span id="engine-status-text">Pipeline ready</span>
                 </div>
             </div>
 
             <!-- Top Action Toolbar -->
             <div class="top-actions">
-                <button class="btn btn-secondary btn-xs" id="btn-open-import" title="Import Scanner Findings JSON">
-                    <span class="icon">
-                        <svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg>
-                    </span>
-                    Import JSON
-                </button>
-                <button class="btn btn-secondary btn-xs" id="btn-open-logs" title="View Server Audit Logs">
-                    <span class="icon">
-                        <svg viewBox="0 0 24 24"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline></svg>
-                    </span>
-                    System Logs
-                </button>
-                <button class="btn btn-secondary btn-xs" id="btn-open-sandbox">
-                    <span class="icon">
-                        <svg viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
-                    </span>
-                    Custom Finding
-                </button>
-                <button class="btn btn-secondary btn-xs" id="btn-export-menu">
-                    <span class="icon">
-                        <svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
-                    </span>
-                    Export Center
-                </button>
+                <!-- Dropdown 1: Intelligence & Analytics Views -->
+                <div class="top-dropdown" id="dropdown-intelligence">
+                    <button
+                        class="btn btn-secondary btn-xs top-dropdown-trigger"
+                        id="btn-menu-intelligence"
+                        type="button"
+                        aria-haspopup="menu"
+                        aria-expanded="false"
+                        aria-controls="menu-intelligence"
+                    >
+                        <span class="icon">
+                            <svg viewBox="0 0 24 24"><circle cx="18" cy="5" r="3"></circle><circle cx="6" cy="12" r="3"></circle><circle cx="18" cy="19" r="3"></circle><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"></line><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"></line></svg>
+                        </span>
+                        Intelligence
+                        <span class="icon dropdown-chevron">
+                            <svg viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"></polyline></svg>
+                        </span>
+                    </button>
+                    <div class="top-dropdown-menu" id="menu-intelligence" role="menu" aria-labelledby="btn-menu-intelligence" hidden>
+                        <button class="top-dropdown-item" id="btn-open-correlation" type="button" role="menuitem" title="View Finding Clusters & Alert Deduplication">
+                            <span class="icon"><svg viewBox="0 0 24 24"><circle cx="18" cy="5" r="3"></circle><circle cx="6" cy="12" r="3"></circle><circle cx="18" cy="19" r="3"></circle><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"></line><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"></line></svg></span>
+                            <span class="dropdown-item-text">Finding clusters</span>
+                        </button>
+                        <button class="top-dropdown-item" id="btn-open-attack-paths" type="button" role="menuitem" title="View Attack Paths & Choke Point Analysis">
+                            <span class="icon"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"></circle><line x1="22" y1="12" x2="18" y2="12"></line><line x1="6" y1="12" x2="2" y2="12"></line><line x1="12" y1="6" x2="12" y2="2"></line><line x1="12" y1="22" x2="12" y2="18"></line></svg></span>
+                            <span class="dropdown-item-text">Attack paths</span>
+                        </button>
+                        <button class="top-dropdown-item" id="btn-open-next-checks" type="button" role="menuitem" title="View Global Next-Check Verification Playbook">
+                            <span class="icon"><svg viewBox="0 0 24 24"><polyline points="9 11 12 14 22 4"></polyline><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"></path></svg></span>
+                            <span class="dropdown-item-text">Next checks</span>
+                        </button>
+                        <button class="top-dropdown-item" id="btn-open-analytics" type="button" role="menuitem" title="Supervised False-Positive Classifier & Posture Drift Analytics">
+                            <span class="icon"><svg viewBox="0 0 24 24"><line x1="18" y1="20" x2="18" y2="10"></line><line x1="12" y1="20" x2="12" y2="4"></line><line x1="6" y1="20" x2="6" y2="14"></line></svg></span>
+                            <span class="dropdown-item-text">Analytics & drift</span>
+                        </button>
+                        <div class="top-dropdown-divider" role="separator"></div>
+                        <button class="top-dropdown-item" id="btn-open-query-guide" type="button" role="menuitem" title="Natural Language Query Engine Reference">
+                            <span class="icon"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"></circle><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"></path><line x1="12" y1="17" x2="12.01" y2="17"></line></svg></span>
+                            <span class="dropdown-item-text">NL syntax</span>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Dropdown 2: Workspace, Governance & Export -->
+                <div class="top-dropdown" id="dropdown-workspace">
+                    <button
+                        class="btn btn-secondary btn-xs top-dropdown-trigger"
+                        id="btn-menu-workspace"
+                        type="button"
+                        aria-haspopup="menu"
+                        aria-expanded="false"
+                        aria-controls="menu-workspace"
+                    >
+                        <span class="icon">
+                            <svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line></svg>
+                        </span>
+                        Actions
+                        <span class="icon dropdown-chevron">
+                            <svg viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"></polyline></svg>
+                        </span>
+                    </button>
+                    <div class="top-dropdown-menu" id="menu-workspace" role="menu" aria-labelledby="btn-menu-workspace" hidden>
+                        <button class="top-dropdown-item" id="btn-open-import" type="button" role="menuitem" title="Import Scanner Findings JSON">
+                            <span class="icon"><svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg></span>
+                            <span class="dropdown-item-text">Import JSON</span>
+                        </button>
+                        <button class="top-dropdown-item" id="btn-open-sandbox" type="button" role="menuitem" title="Submit Custom Security Finding">
+                            <span class="icon"><svg viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg></span>
+                            <span class="dropdown-item-text">Custom finding</span>
+                        </button>
+                        <button class="top-dropdown-item" id="btn-open-signoff" type="button" role="menuitem" title="Human-in-the-Loop Sign-off & Enterprise Dispatch">
+                            <span class="icon"><svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line><polyline points="10 9 9 9 8 9"></polyline></svg></span>
+                            <span class="dropdown-item-text">Sign-off & dispatch</span>
+                        </button>
+                        <button class="top-dropdown-item" id="btn-open-logs" type="button" role="menuitem" title="View Server Audit Logs">
+                            <span class="icon"><svg viewBox="0 0 24 24"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline></svg></span>
+                            <span class="dropdown-item-text">System logs</span>
+                        </button>
+                        <div class="top-dropdown-divider" role="separator"></div>
+                        <button class="top-dropdown-item" id="btn-export-menu" type="button" role="menuitem" title="Export Security Report">
+                            <span class="icon"><svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg></span>
+                            <span class="dropdown-item-text">Export</span>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Direct Primary CTA -->
                 <button class="btn btn-primary btn-xs" id="btn-batch-analyze">
                     <span class="icon">
                         <svg viewBox="0 0 24 24"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>
                     </span>
-                    <span id="btn-batch-text">Batch Triage All</span>
+                    <span id="btn-batch-text">Batch triage</span>
                 </button>
             </div>
         </header>
 
-        <!-- OPERATIONAL METRICS RIBBON (HIGH-DENSITY STATUS) -->
+        <!-- OPERATIONAL METRICS RIBBON (CALM TELEMETRY STRIP) -->
         <section class="metrics-ribbon" aria-label="Operational Metrics">
             <div class="metric-cell">
                 <div class="metric-header">
-                    <span class="metric-label">Active Findings</span>
-                    <span class="metric-subtext">Total Tracked</span>
+                    <span class="metric-label">Active findings</span>
                 </div>
                 <div class="metric-value-row">
                     <span class="metric-value" id="val-total-findings">--</span>
@@ -82,8 +142,7 @@
 
             <div class="metric-cell">
                 <div class="metric-header">
-                    <span class="metric-label">Critical & High</span>
-                    <span class="metric-subtext">Immediate Attention</span>
+                    <span class="metric-label">Critical & high</span>
                 </div>
                 <div class="metric-value-row">
                     <span class="metric-value" id="val-crit-high">--</span>
@@ -93,8 +152,7 @@
 
             <div class="metric-cell">
                 <div class="metric-header">
-                    <span class="metric-label">Triage Coverage</span>
-                    <span class="metric-subtext">AI Analyzed</span>
+                    <span class="metric-label">Triage coverage</span>
                 </div>
                 <div class="metric-value-row">
                     <span class="metric-value" id="val-analyzed-count">--</span>
@@ -103,8 +161,7 @@
 
             <div class="metric-cell">
                 <div class="metric-header">
-                    <span class="metric-label">Mean Confidence</span>
-                    <span class="metric-subtext">Evidence Fidelity</span>
+                    <span class="metric-label">Mean confidence</span>
                 </div>
                 <div class="metric-value-row">
                     <span class="metric-value" id="val-avg-confidence">--%</span>
@@ -113,8 +170,7 @@
 
             <div class="metric-cell">
                 <div class="metric-header">
-                    <span class="metric-label">Remediation Ready</span>
-                    <span class="metric-subtext">Code / Config Patches</span>
+                    <span class="metric-label">Remediation ready</span>
                 </div>
                 <div class="metric-value-row">
                     <span class="metric-value" id="val-patches-count">--</span>
@@ -127,6 +183,41 @@
             <!-- LEFT PANEL: FINDINGS QUEUE & FILTER CONTROLS -->
             <section class="findings-queue-pane" aria-label="Security Findings List">
                 <div class="queue-toolbar">
+                    <!-- Natural Language Query Search & AST Filter Box -->
+                    <div class="nl-query-box">
+                        <div class="nl-query-input-wrapper">
+                            <span class="nl-query-icon icon" title="Natural Language Query Engine">
+                                <svg viewBox="0 0 24 24"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg>
+                            </span>
+                            <input type="text" id="nl-query-input" class="nl-query-input" placeholder="Ask in natural language (e.g. 'Critical findings in prod with EPSS > 40%')..." autocomplete="off">
+                            <button class="btn btn-primary btn-xs" id="btn-nl-query-submit" title="Compile & Execute Query">
+                                <span class="icon"><svg viewBox="0 0 24 24"><polyline points="9 18 15 12 9 6"></polyline></svg></span>
+                                <span id="btn-nl-query-text">Query</span>
+                            </button>
+                        </div>
+                        <div class="nl-preset-chips" role="group" aria-label="Quick query presets">
+                            <button class="preset-chip" data-query="Show critical findings in prod">Critical in Prod</button>
+                            <button class="preset-chip" data-query="Find vulnerabilities listed on CISA KEV">CISA KEV</button>
+                            <button class="preset-chip" data-query="Show findings with EPSS > 30%">EPSS &gt; 30%</button>
+                            <button class="preset-chip" data-query="Show Log4j or remote code execution">Log4j / RCE</button>
+                            <button class="preset-chip" data-query="Show top 5 findings by risk">Top 5 by Risk</button>
+                        </div>
+                    </div>
+
+                    <!-- Active NL Query Filter Banner (Dynamic AST visualization) -->
+                    <div class="nl-filter-banner" id="nl-filter-banner" style="display: none;">
+                        <div class="nl-banner-header">
+                            <div class="nl-banner-title-row">
+                                <span class="nl-banner-icon icon"><svg viewBox="0 0 24 24"><polyline points="4 17 10 11 4 5"></polyline><line x1="12" y1="19" x2="20" y2="19"></line></svg></span>
+                                <span class="nl-banner-label">Active Filter AST</span>
+                                <span class="nl-banner-latency" id="nl-banner-latency">0.00ms</span>
+                            </div>
+                            <button class="nl-banner-clear-btn" id="btn-clear-nl-filter" title="Clear natural language filter">&times; Clear</button>
+                        </div>
+                        <div class="nl-banner-interpretation" id="nl-banner-interpretation">Filter criteria...</div>
+                        <div class="nl-banner-pills" id="nl-banner-pills"></div>
+                    </div>
+
                     <div class="search-input-wrapper">
                         <span class="search-input-icon icon">
                             <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
@@ -137,42 +228,42 @@
 
                     <div class="filter-row">
                         <div class="severity-filter-group" role="group" aria-label="Filter by severity">
-                            <button class="sev-filter-btn active" data-sev="ALL">ALL</button>
-                            <button class="sev-filter-btn" data-sev="CRITICAL">CRIT</button>
-                            <button class="sev-filter-btn" data-sev="HIGH">HIGH</button>
-                            <button class="sev-filter-btn" data-sev="MEDIUM">MED</button>
-                            <button class="sev-filter-btn" data-sev="LOW">LOW</button>
+                            <button class="sev-filter-btn active" data-sev="ALL">All</button>
+                            <button class="sev-filter-btn" data-sev="CRITICAL">Crit</button>
+                            <button class="sev-filter-btn" data-sev="HIGH">High</button>
+                            <button class="sev-filter-btn" data-sev="MEDIUM">Med</button>
+                            <button class="sev-filter-btn" data-sev="LOW">Low</button>
                         </div>
 
                         <select id="filter-category" class="custom-select" aria-label="Filter by vulnerability category">
-                            <option value="ALL">All Categories</option>
-                            <option value="CVE">CVE / Outdated Packages</option>
+                            <option value="ALL">All categories</option>
+                            <option value="CVE">CVE / Outdated packages</option>
                             <option value="XSS">Cross-Site Scripting (XSS)</option>
                             <option value="IDOR/BOLA">IDOR / BOLA</option>
-                            <option value="Security Misconfiguration">Security Misconfiguration</option>
-                            <option value="Exposed Services">Exposed Services</option>
-                            <option value="SSL/TLS Issues">SSL / TLS Issues</option>
-                            <option value="SQL Injection">SQL Injection</option>
-                            <option value="Secret Leak">Secret Leaks</option>
+                            <option value="Security Misconfiguration">Security misconfiguration</option>
+                            <option value="Exposed Services">Exposed services</option>
+                            <option value="SSL/TLS Issues">SSL / TLS issues</option>
+                            <option value="SQL Injection">SQL injection</option>
+                            <option value="Secret Leak">Secret leaks</option>
                             <option value="SSRF">SSRF</option>
-                            <option value="Broken Authentication">Broken Authentication</option>
-                            <option value="Path Traversal">Path Traversal</option>
-                            <option value="Insecure Deserialization">Insecure Deserialization</option>
+                            <option value="Broken Authentication">Broken authentication</option>
+                            <option value="Path Traversal">Path traversal</option>
+                            <option value="Insecure Deserialization">Insecure deserialization</option>
                         </select>
                     </div>
                 </div>
 
                 <div class="queue-count-bar">
                     <span id="queue-count-text">Showing 0 findings</span>
-                    <button class="footer-link" id="btn-clear-queue" title="Clear all findings from queue" style="font-size: 10px;">Clear Queue</button>
+                    <button class="footer-link" id="btn-clear-queue" title="Clear all findings from queue">Clear queue</button>
                 </div>
 
                 <div class="findings-list-scroll" id="findings-list">
-                    <!-- Dynamic Findings Cards or Empty State rendered via app.js -->
+                    <!-- Dynamic Findings Cards rendered via app.js -->
                 </div>
             </section>
 
-            <!-- RIGHT PANEL: DEEP TRIAGE & REMEDIATION INSPECTOR -->
+            <!-- RIGHT PANEL: TRIAGE & REMEDIATION INSPECTOR -->
             <section class="inspector-workbench-pane" id="inspector-pane" aria-label="Finding Inspector">
                 <!-- Empty Placeholder -->
                 <div class="inspector-empty-state" id="inspector-empty">
@@ -181,8 +272,8 @@
                             <svg viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
                         </span>
                     </div>
-                    <h2 class="empty-state-title">Select a Finding to Inspect</h2>
-                    <p class="empty-state-desc">Choose an item from the left queue to view telemetry, trigger root-cause analysis, and access executive summaries or developer-oriented code patches.</p>
+                    <h2 class="empty-state-title">Select a finding to inspect</h2>
+                    <p class="empty-state-desc">Choose a finding from the queue to view verified evidence telemetry, calculate SSVC prioritization, and generate code patches.</p>
                 </div>
 
                 <!-- Active Finding Workbench View -->
@@ -197,22 +288,22 @@
                                 <span class="badge badge-cve" id="insp-badge-cve" style="display: none;">CVE-2021-44228</span>
                                 <span class="badge badge-cvss" id="insp-badge-cvss" style="display: none;">CVSS 10.0</span>
                                 <span class="badge badge-epss" id="insp-badge-epss" style="display: none;">EPSS 100%</span>
-                                <span class="badge badge-kev" id="insp-badge-kev" style="display: none;">🚨 CISA KEV</span>
+                                <span class="badge badge-kev" id="insp-badge-kev" style="display: none;">KEV Listed</span>
                                 <span class="badge badge-ssvc" id="insp-badge-ssvc" style="display: none;">SSVC: ACT</span>
-                                <span class="status-indicator-tag status-pending" id="insp-status-tag">Analysis Pending</span>
+                                <span class="status-indicator-tag status-pending" id="insp-status-tag">Pending triage</span>
                             </div>
-                            <h1 class="inspector-title" id="insp-title">Finding Title</h1>
+                            <h1 class="inspector-title" id="insp-title">Finding title</h1>
                             <div class="inspector-meta-bar">
                                 <div class="meta-item">
                                     <strong>Asset:</strong>
                                     <span class="meta-code" id="insp-asset">auth-service.internal</span>
                                 </div>
                                 <div class="meta-item">
-                                    <strong>Endpoint / Component:</strong>
+                                    <strong>Endpoint / component:</strong>
                                     <span class="meta-code" id="insp-endpoint">/api/v1/auth</span>
                                 </div>
                                 <div class="meta-item">
-                                    <strong>Scanner:</strong>
+                                    <strong>Discovery tool:</strong>
                                     <span id="insp-tool">Trivy</span>
                                 </div>
                             </div>
@@ -223,7 +314,7 @@
                                 <span class="icon">
                                     <svg viewBox="0 0 24 24"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>
                                 </span>
-                                <span id="btn-analyze-text">Run AI Analysis</span>
+                                <span id="btn-analyze-text">Analyze finding</span>
                             </button>
                         </div>
                     </header>
@@ -232,23 +323,35 @@
                     <nav class="inspector-tabs-bar" role="tablist">
                         <button class="tab-nav-btn active" data-tab="tab-executive" role="tab" aria-selected="true">
                             <span class="icon"><svg viewBox="0 0 24 24"><rect x="2" y="7" width="20" height="14" rx="2" ry="2"></rect><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"></path></svg></span>
-                            Executive Brief
+                            Executive brief
                         </button>
                         <button class="tab-nav-btn" data-tab="tab-developer" role="tab" aria-selected="false">
                             <span class="icon"><svg viewBox="0 0 24 24"><polyline points="16 18 22 12 16 6"></polyline><polyline points="8 6 2 12 8 18"></polyline></svg></span>
-                            Developer Patch
+                            Developer patch
                         </button>
                         <button class="tab-nav-btn" data-tab="tab-technical" role="tab" aria-selected="false">
                             <span class="icon"><svg viewBox="0 0 24 24"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path><line x1="12" y1="9" x2="12" y2="13"></line><line x1="12" y1="17" x2="12.01" y2="17"></line></svg></span>
-                            Vulnerability Mechanics
+                            Vulnerability mechanics
                         </button>
                         <button class="tab-nav-btn" data-tab="tab-evidence" role="tab" aria-selected="false">
                             <span class="icon"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2" ry="2"></rect><rect x="9" y="9" width="6" height="6"></rect><line x1="9" y1="1" x2="9" y2="4"></line><line x1="15" y1="1" x2="15" y2="4"></line><line x1="9" y1="20" x2="9" y2="23"></line><line x1="15" y1="20" x2="15" y2="23"></line><line x1="20" y1="9" x2="23" y2="9"></line><line x1="20" y1="14" x2="23" y2="14"></line><line x1="1" y1="9" x2="4" y2="9"></line><line x1="1" y1="14" x2="4" y2="14"></line></svg></span>
-                            Raw Telemetry
+                            Raw telemetry
                         </button>
                         <button class="tab-nav-btn" data-tab="tab-taxonomy" role="tab" aria-selected="false">
                             <span class="icon"><svg viewBox="0 0 24 24"><polygon points="12 2 2 7 12 12 22 7 12 2"></polygon><polyline points="2 17 12 22 22 17"></polyline><polyline points="2 12 12 17 22 12"></polyline></svg></span>
-                            Taxonomy & Governance
+                            Governance mapping
+                        </button>
+                        <button class="tab-nav-btn" data-tab="tab-correlation" role="tab" aria-selected="false">
+                            <span class="icon"><svg viewBox="0 0 24 24"><circle cx="18" cy="5" r="3"></circle><circle cx="6" cy="12" r="3"></circle><circle cx="18" cy="19" r="3"></circle><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"></line><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"></line></svg></span>
+                            Root-cause cluster
+                        </button>
+                        <button class="tab-nav-btn" data-tab="tab-attack-paths" role="tab" aria-selected="false">
+                            <span class="icon"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"></circle><line x1="22" y1="12" x2="18" y2="12"></line><line x1="6" y1="12" x2="2" y2="12"></line><line x1="12" y1="6" x2="12" y2="2"></line><line x1="12" y1="22" x2="12" y2="18"></line></svg></span>
+                            Attack paths
+                        </button>
+                        <button class="tab-nav-btn" data-tab="tab-next-checks" role="tab" aria-selected="false">
+                            <span class="icon"><svg viewBox="0 0 24 24"><polyline points="9 11 12 14 22 4"></polyline><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"></path></svg></span>
+                            Next checks
                         </button>
                     </nav>
 
@@ -259,73 +362,65 @@
                             <div class="section-card">
                                 <span class="section-header-title">
                                     <span class="icon"><svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline></svg></span>
-                                    Executive Summary
+                                    Executive summary
                                 </span>
                                 <p class="section-lead-text" id="insp-exec-summary">Analysis pending execution.</p>
                             </div>
 
                             <div class="two-col-grid">
                                 <div class="subcard">
-                                    <span class="subcard-label">
-                                        <span class="icon"><svg viewBox="0 0 24 24"><rect x="2" y="7" width="20" height="14" rx="2" ry="2"></rect><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"></path></svg></span>
-                                        Business & Operational Impact
-                                    </span>
+                                    <span class="subcard-label">Business & operational impact</span>
                                     <p class="subcard-body" id="insp-biz-impact">Pending analysis...</p>
                                 </div>
                                 <div class="subcard">
-                                    <span class="subcard-label">
-                                        <span class="icon"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"></circle><line x1="22" y1="12" x2="18" y2="12"></line><line x1="6" y1="12" x2="2" y2="12"></line><line x1="12" y1="6" x2="12" y2="2"></line><line x1="12" y1="22" x2="12" y2="18"></line></svg></span>
-                                        Blast Radius & Lateral Exposure
-                                    </span>
+                                    <span class="subcard-label">Blast radius & lateral exposure</span>
                                     <p class="subcard-body" id="insp-blast-radius">Pending analysis...</p>
                                 </div>
                             </div>
 
                             <div class="section-card">
-                                <span class="section-header-title">Operational Triage & Risk Matrix</span>
+                                <span class="section-header-title">Operational triage & risk matrix</span>
                                 <div class="three-col-grid">
                                     <div class="key-value-list">
                                         <div class="kv-item">
-                                            <span class="kv-key">Assigned Priority</span>
+                                            <span class="kv-key">Assigned priority</span>
                                             <span class="kv-val" id="insp-priority">Pending</span>
                                         </div>
                                     </div>
                                     <div class="key-value-list">
                                         <div class="kv-item">
                                             <span class="kv-key">Remediation SLA</span>
-                                            <span class="kv-val" id="insp-sla" style="color: #60a5fa; font-weight: 700;">Pending</span>
+                                            <span class="kv-val" id="insp-sla">Pending</span>
                                         </div>
                                     </div>
                                     <div class="key-value-list">
                                         <div class="kv-item">
-                                            <span class="kv-key">SSVC Decision</span>
-                                            <span class="kv-val" id="insp-ssvc-val" style="color: #f59e0b; font-weight: 700;">Pending</span>
+                                            <span class="kv-key">SSVC decision</span>
+                                            <span class="kv-val" id="insp-ssvc-val">Pending</span>
                                         </div>
                                     </div>
                                     <div class="key-value-list">
                                         <div class="kv-item">
-                                            <span class="kv-key">Composite Risk</span>
-                                            <span class="kv-val" id="insp-composite-score" style="color: #ef4444; font-weight: 700;">Pending</span>
+                                            <span class="kv-key">Composite risk</span>
+                                            <span class="kv-val" id="insp-composite-score">Pending</span>
                                         </div>
                                     </div>
                                     <div class="key-value-list">
                                         <div class="kv-item">
-                                            <span class="kv-key">Remediation Effort</span>
+                                            <span class="kv-key">Remediation effort</span>
                                             <span class="kv-val" id="insp-effort">Pending</span>
                                         </div>
                                     </div>
                                     <div class="key-value-list">
                                         <div class="kv-item">
-                                            <span class="kv-key">Confidence Level</span>
+                                            <span class="kv-key">Confidence score</span>
                                             <span class="kv-val" id="insp-confidence-pill">Pending</span>
                                         </div>
                                     </div>
                                 </div>
-                                <div class="subcard" style="margin-top: 15px; border-left: 3px solid #6366f1;">
-                                    <span class="subcard-label" style="color: #818cf8;">
-                                        Threat Intelligence & Prioritization Rationale
-                                    </span>
-                                    <p class="subcard-body" id="insp-prio-rationale" style="font-size: 0.85rem; color: #cbd5e1; line-height: 1.5;">Deterministic SSVC & live EPSS/KEV evaluation.</p>
+                                <div class="subcard" style="margin-top: 4px;">
+                                    <span class="subcard-label">Threat intelligence & prioritization rationale</span>
+                                    <p class="subcard-body" id="insp-prio-rationale">Deterministic SSVC & live EPSS/KEV evaluation.</p>
                                 </div>
                             </div>
                         </div>
@@ -333,36 +428,36 @@
                         <!-- 2. DEVELOPER & PATCH VIEW -->
                         <div class="tab-content-panel" id="tab-developer" role="tabpanel">
                             <div class="section-card">
-                                <span class="section-header-title">Developer Technical Context</span>
+                                <span class="section-header-title">Developer technical context</span>
                                 <p class="section-lead-text" id="insp-dev-explanation">Pending analysis...</p>
                             </div>
 
                             <div class="section-card">
-                                <span class="section-header-title">Remediation Plan</span>
+                                <span class="section-header-title">Remediation plan</span>
                                 <div class="remediation-block">
                                     <div class="rem-step-header">
-                                        <span class="badge badge-critical">Phase 1</span>
-                                        <span>Immediate Containment & Mitigation</span>
+                                        <span class="badge badge-critical">Immediate</span>
+                                        <span>Containment & mitigation</span>
                                     </div>
                                     <p class="rem-step-desc" id="insp-rem-immediate">Pending analysis...</p>
                                 </div>
-                                <div class="remediation-block" style="margin-top: 8px;">
+                                <div class="remediation-block">
                                     <div class="rem-step-header">
-                                        <span class="badge badge-low">Phase 2</span>
-                                        <span>Permanent Root-Cause Fix</span>
+                                        <span class="badge badge-low">Permanent</span>
+                                        <span>Root-cause remediation</span>
                                     </div>
                                     <p class="rem-step-desc" id="insp-rem-permanent">Pending analysis...</p>
                                 </div>
                             </div>
 
                             <div class="section-card">
-                                <span class="section-header-title">Configuration / Code Patch</span>
+                                <span class="section-header-title">Configuration / code patch</span>
                                 <div class="code-viewer-container">
                                     <div class="code-viewer-toolbar">
-                                        <span>Patch Snippet</span>
+                                        <span>Patch snippet</span>
                                         <button class="btn btn-secondary btn-xs" id="btn-copy-patch">
                                             <span class="icon"><svg viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg></span>
-                                            <span id="btn-copy-text">Copy Patch</span>
+                                            <span id="btn-copy-text">Copy patch</span>
                                         </button>
                                     </div>
                                     <pre class="code-block-pre"><code id="insp-code-patch"># Code patch will be generated here upon analysis</code></pre>
@@ -370,7 +465,7 @@
                             </div>
 
                             <div class="section-card">
-                                <span class="section-header-title">Verification & Testing Steps</span>
+                                <span class="section-header-title">Verification & test steps</span>
                                 <div class="subcard">
                                     <p class="subcard-body" id="insp-rem-verification">Pending analysis...</p>
                                 </div>
@@ -380,17 +475,17 @@
                         <!-- 3. TECHNICAL DEEP-DIVE -->
                         <div class="tab-content-panel" id="tab-technical" role="tabpanel">
                             <div class="section-card">
-                                <span class="section-header-title">Vulnerability Breakdown</span>
+                                <span class="section-header-title">Vulnerability breakdown</span>
                                 <p class="section-lead-text" id="insp-explanation">Pending analysis...</p>
                             </div>
 
                             <div class="section-card">
-                                <span class="section-header-title">Technical Impact Analysis</span>
+                                <span class="section-header-title">Technical impact analysis</span>
                                 <p class="subcard-body" id="insp-tech-impact">Pending analysis...</p>
                             </div>
 
                             <div class="section-card">
-                                <span class="section-header-title">Evidence Interpretation & Validation</span>
+                                <span class="section-header-title">Evidence interpretation</span>
                                 <div class="subcard">
                                     <p class="subcard-body" id="insp-evidence-interpretation">Pending analysis...</p>
                                 </div>
@@ -400,8 +495,8 @@
                         <!-- 4. RAW EVIDENCE & TELEMETRY -->
                         <div class="tab-content-panel" id="tab-evidence" role="tabpanel">
                             <div class="section-card">
-                                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
-                                    <span class="section-header-title">Scanner Telemetry Payload</span>
+                                <div style="display: flex; justify-content: space-between; align-items: center;">
+                                    <span class="section-header-title">Scanner telemetry payload</span>
                                     <button class="btn btn-secondary btn-xs" id="btn-copy-telemetry">
                                         <span class="icon"><svg viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg></span>
                                         Copy JSON
@@ -416,40 +511,120 @@
                         <!-- 5. CONFIDENCE & TAXONOMY -->
                         <div class="tab-content-panel" id="tab-taxonomy" role="tabpanel">
                             <div class="section-card">
-                                <span class="section-header-title">Confidence & Evidence Justification</span>
+                                <span class="section-header-title">Confidence justification</span>
                                 <div class="confidence-meter-container">
                                     <div class="confidence-legend">
-                                        <span id="insp-conf-score-text">0% Confidence Score</span>
-                                        <span id="insp-conf-rating-text">Rating: PENDING</span>
+                                        <span id="insp-conf-score-text">0% confidence</span>
+                                        <span id="insp-conf-rating-text">Rating: Pending</span>
                                     </div>
                                     <div class="confidence-track">
                                         <div class="confidence-fill" id="insp-conf-bar" style="width: 0%;"></div>
                                     </div>
                                 </div>
                                 <div class="subcard" style="margin-top: 8px;">
-                                    <span class="subcard-label">Confidence Justification</span>
+                                    <span class="subcard-label">Evidence justification</span>
                                     <p class="subcard-body" id="insp-conf-reasoning">Pending analysis...</p>
                                 </div>
                             </div>
 
                             <div class="section-card">
-                                <span class="section-header-title">Security Governance & Framework Mapping</span>
+                                <span class="section-header-title">Security governance mapping</span>
                                 <div class="two-col-grid">
                                     <div class="subcard">
-                                        <span class="subcard-label">OWASP Top 10 Category</span>
+                                        <span class="subcard-label">OWASP Top 10</span>
                                         <span class="kv-val" id="insp-owasp">Pending</span>
                                     </div>
                                     <div class="subcard">
-                                        <span class="subcard-label">Analysis Engine Model</span>
+                                        <span class="subcard-label">Inference engine</span>
                                         <span class="kv-val" id="insp-model">ai-cyber-analyzer-v1</span>
                                     </div>
                                 </div>
-                                <div class="subcard" style="margin-top: 10px;">
-                                    <span class="subcard-label">MITRE ATT&CK Techniques</span>
+                                <div class="subcard" style="margin-top: 8px;">
+                                    <span class="subcard-label">MITRE ATT&CK techniques</span>
                                     <div class="taxonomy-tag-wrap" id="insp-mitre">
                                         <span class="taxonomy-pill">Pending</span>
                                     </div>
                                 </div>
+                            </div>
+                        </div>
+
+                        <!-- 6. ROOT-CAUSE CLUSTER VIEW -->
+                        <div class="tab-content-panel" id="tab-correlation" role="tabpanel">
+                            <div class="section-card">
+                                <div style="display: flex; justify-content: space-between; align-items: center;">
+                                    <span class="section-header-title">
+                                        <span class="icon"><svg viewBox="0 0 24 24"><circle cx="18" cy="5" r="3"></circle><circle cx="6" cy="12" r="3"></circle><circle cx="18" cy="19" r="3"></circle><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"></line><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"></line></svg></span>
+                                        Root-cause finding cluster
+                                    </span>
+                                    <span class="metric-badge badge-critical" id="insp-cluster-type-badge">Pending</span>
+                                </div>
+                                <p class="section-lead-text" id="insp-cluster-title">Run correlation to group findings into unified root causes.</p>
+                            </div>
+
+                            <div class="section-card">
+                                <span class="section-header-title">
+                                    <span class="icon"><svg viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg></span>
+                                    Unified remediation strategy
+                                </span>
+                                <p class="section-lead-text" id="insp-cluster-unified-fix">Patch once at the root to resolve all constituent alerts across the fleet.</p>
+                            </div>
+
+                            <div class="two-col-grid">
+                                <div class="subcard">
+                                    <span class="subcard-label">Shared vulnerability mechanism</span>
+                                    <p class="subcard-body" id="insp-cluster-mechanism">Evaluating shared packages, base images, and configs...</p>
+                                </div>
+                                <div class="subcard">
+                                    <span class="subcard-label">Fleet blast radius (deduplicated)</span>
+                                    <p class="subcard-body" id="insp-cluster-blast-radius">Calculating asset spread and exposure boundaries...</p>
+                                </div>
+                            </div>
+
+                            <div class="section-card">
+                                <span class="section-header-title">Constituent findings in cluster</span>
+                                <div id="insp-cluster-members-list" style="display: flex; flex-direction: column; gap: 8px;">
+                                    <p style="color: var(--text-muted); font-size: 11.5px;">No cluster selected.</p>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- 7. ATTACK PATHS VIEW -->
+                        <div class="tab-content-panel" id="tab-attack-paths" role="tabpanel">
+                            <div class="section-card">
+                                <div style="display: flex; justify-content: space-between; align-items: center;">
+                                    <span class="section-header-title">
+                                        <span class="icon"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"></circle><line x1="22" y1="12" x2="18" y2="12"></line><line x1="6" y1="12" x2="2" y2="12"></line><line x1="12" y1="6" x2="12" y2="2"></line><line x1="12" y1="22" x2="12" y2="18"></line></svg></span>
+                                        Kill-chain attack paths
+                                    </span>
+                                    <span class="metric-badge badge-critical" id="insp-path-count-badge">0 Paths</span>
+                                </div>
+                                <p class="section-lead-text" id="insp-path-status-text">Multi-hop adversary pathways involving this finding.</p>
+                            </div>
+
+                            <div id="insp-paths-list" style="display: flex; flex-direction: column; gap: 10px;">
+                                <p style="color: var(--text-muted); font-size: 11.5px;">Click "Attack paths" in the top bar to evaluate kill chains across the fleet.</p>
+                            </div>
+                        </div>
+
+                        <!-- 8. NEXT CHECKS ADVISORY PLAYBOOK VIEW -->
+                        <div class="tab-content-panel" id="tab-next-checks" role="tabpanel">
+                            <div class="section-card">
+                                <div style="display: flex; justify-content: space-between; align-items: center;">
+                                    <span class="section-header-title">
+                                        <span class="icon"><svg viewBox="0 0 24 24"><polyline points="9 11 12 14 22 4"></polyline><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"></path></svg></span>
+                                        Advisory verification playbook
+                                    </span>
+                                    <div style="display: flex; gap: 6px;">
+                                        <span class="metric-badge badge-low" id="insp-nc-safe-badge">0 Safe</span>
+                                        <span class="metric-badge badge-medium" id="insp-nc-low-badge">0 Low-impact</span>
+                                        <span class="metric-badge badge-critical" id="insp-nc-intrusive-badge">0 Auth req</span>
+                                    </div>
+                                </div>
+                                <p class="section-lead-text" id="insp-nc-rationale">Evidence-tailored security verification checks to measure blast radius.</p>
+                            </div>
+
+                            <div id="insp-next-checks-list" style="display: flex; flex-direction: column; gap: 10px;">
+                                <p style="color: var(--text-muted); font-size: 11.5px;">Select a finding to inspect recommended verification checks.</p>
                             </div>
                         </div>
                     </div>
@@ -460,12 +635,12 @@
         <!-- FOOTER BAR: STATUS & COMPLIANCE -->
         <footer class="footer-bar">
             <div>
-                <span>CyberTriage Platform v2.0.0 (Enterprise SOC Edition) &bull; Host: 127.0.0.1:8000</span>
+                <span>CyberTriage Console v2.0.0 &bull; Host: 127.0.0.1:8000</span>
             </div>
             <div class="footer-links">
-                <button class="footer-link" id="btn-open-tos">Terms of Service & SLA</button>
-                <button class="footer-link" id="btn-open-privacy">Privacy & Zero-Data-Retention Policy</button>
-                <a href="/docs" target="_blank" rel="noopener noreferrer" class="footer-link">API Specification</a>
+                <button class="footer-link" id="btn-open-tos">Terms & SLA</button>
+                <button class="footer-link" id="btn-open-privacy">Privacy policy</button>
+                <a href="/docs" target="_blank" rel="noopener noreferrer" class="footer-link">API docs</a>
             </div>
         </footer>
 
@@ -475,21 +650,21 @@
                 <div class="modal-header-bar">
                     <span class="modal-header-title" id="import-modal-title">
                         <span class="icon"><svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg></span>
-                        Import Security Findings Dataset
+                        Import security findings
                     </span>
                     <button class="modal-close-btn" id="btn-close-import" aria-label="Close modal">
                         <span class="icon"><svg viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></span>
                     </button>
                 </div>
                 <div class="modal-body-content">
-                    <p style="color: var(--text-muted); font-size: 11.5px;">Import a JSON array containing security findings from your scanner (Trivy, OWASP ZAP, Snyk, custom CI/CD):</p>
+                    <p style="color: var(--text-muted); font-size: 12px;">Import a JSON array of scanner findings (Trivy, OWASP ZAP, Snyk, custom CI/CD):</p>
                     <form id="import-findings-form">
                         <div class="form-group">
-                            <label class="form-label" for="import-json-text">Findings JSON Array *</label>
+                            <label class="form-label" for="import-json-text">Findings JSON array</label>
                             <textarea id="import-json-text" class="form-textarea" rows="8" placeholder='[
   {
     "id": "SEC-NEW-01",
-    "title": "Unauthenticated S3 Bucket Policy",
+    "title": "Unauthenticated S3 bucket policy",
     "category": "Security Misconfiguration",
     "severity": "HIGH",
     "asset": "storage.corp.internal",
@@ -497,11 +672,11 @@
   }
 ]' required></textarea>
                         </div>
-                        <div class="modal-footer-bar" style="padding-left: 0; padding-right: 0; padding-bottom: 0; margin-top: 8px;">
+                        <div class="modal-footer-bar" style="margin-top: 12px;">
                             <button type="button" class="btn btn-secondary" id="btn-cancel-import">Cancel</button>
                             <button type="submit" class="btn btn-primary" id="btn-submit-import">
                                 <span class="icon"><svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg></span>
-                                Ingest Findings
+                                Ingest findings
                             </button>
                         </div>
                     </form>
@@ -515,22 +690,22 @@
                 <div class="modal-header-bar">
                     <span class="modal-header-title" id="sandbox-modal-title">
                         <span class="icon"><svg viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg></span>
-                        Custom Finding Sandbox
+                        Custom finding
                     </span>
                     <button class="modal-close-btn" id="btn-close-sandbox" aria-label="Close modal">
                         <span class="icon"><svg viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></span>
                     </button>
                 </div>
                 <div class="modal-body-content">
-                    <p style="color: var(--text-muted); font-size: 11.5px;">Submit raw scanner findings or ad-hoc vulnerability telemetry for instant AI triage and patch generation.</p>
+                    <p style="color: var(--text-muted); font-size: 12px;">Submit raw scanner findings or ad-hoc vulnerability telemetry for instant triage and patch generation.</p>
                     <form id="custom-finding-form">
                         <div class="form-grid">
                             <div class="form-group col-span-2">
-                                <label class="form-label" for="cust-title">Finding Title *</label>
+                                <label class="form-label" for="cust-title">Finding title</label>
                                 <input type="text" id="cust-title" class="form-input" placeholder="e.g. Broken Object Level Authorization on Invoices" required>
                             </div>
                             <div class="form-group">
-                                <label class="form-label" for="cust-severity">Severity *</label>
+                                <label class="form-label" for="cust-severity">Severity</label>
                                 <select id="cust-severity" class="custom-select">
                                     <option value="CRITICAL">CRITICAL</option>
                                     <option value="HIGH" selected>HIGH</option>
@@ -539,31 +714,31 @@
                                 </select>
                             </div>
                             <div class="form-group">
-                                <label class="form-label" for="cust-category">Category *</label>
+                                <label class="form-label" for="cust-category">Category</label>
                                 <input type="text" id="cust-category" class="form-input" placeholder="e.g. IDOR/BOLA" value="IDOR/BOLA" required>
                             </div>
                             <div class="form-group">
-                                <label class="form-label" for="cust-asset">Affected Asset *</label>
+                                <label class="form-label" for="cust-asset">Affected asset</label>
                                 <input type="text" id="cust-asset" class="form-input" placeholder="e.g. billing-api.corp.internal" value="billing-api.corp.internal" required>
                             </div>
                             <div class="form-group">
-                                <label class="form-label" for="cust-endpoint">Endpoint / Component</label>
+                                <label class="form-label" for="cust-endpoint">Endpoint / component</label>
                                 <input type="text" id="cust-endpoint" class="form-input" placeholder="e.g. GET /api/v1/invoices/{id}" value="GET /api/v1/invoices/{id}">
                             </div>
                             <div class="form-group">
-                                <label class="form-label" for="cust-cve">CVE ID (Optional)</label>
+                                <label class="form-label" for="cust-cve">CVE identifier (optional)</label>
                                 <input type="text" id="cust-cve" class="form-input" placeholder="e.g. CVE-2024-XXXX">
                             </div>
                             <div class="form-group col-span-2">
-                                <label class="form-label" for="cust-evidence">Telemetry / Evidence / Logs (JSON or Text) *</label>
+                                <label class="form-label" for="cust-evidence">Telemetry / evidence / logs</label>
                                 <textarea id="cust-evidence" class="form-textarea" rows="4" required>{"http_request": "GET /api/v1/invoices/9842 HTTP/1.1\nHost: billing-api.corp.internal\nAuthorization: Bearer <token_user_12>", "response_code": 200, "response_body": "{\"invoice_id\": 9842, \"owner_id\": 999, \"amount\": 45000.00, \"status\": \"paid\"}", "validation_failure": "Tenant separation check bypassed"}</textarea>
                             </div>
                         </div>
-                        <div class="modal-footer-bar" style="padding-left: 0; padding-right: 0; padding-bottom: 0; margin-top: 8px;">
+                        <div class="modal-footer-bar" style="margin-top: 12px;">
                             <button type="button" class="btn btn-secondary" id="btn-cancel-sandbox">Cancel</button>
                             <button type="submit" class="btn btn-primary" id="btn-submit-sandbox">
                                 <span class="icon"><svg viewBox="0 0 24 24"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg></span>
-                                Run Triage
+                                Run triage
                             </button>
                         </div>
                     </form>
@@ -577,14 +752,14 @@
                 <div class="modal-header-bar">
                     <span class="modal-header-title" id="export-modal-title">
                         <span class="icon"><svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg></span>
-                        Report Export Center
+                        Export report
                     </span>
                     <button class="modal-close-btn" id="btn-close-export" aria-label="Close modal">
                         <span class="icon"><svg viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></span>
                     </button>
                 </div>
                 <div class="modal-body-content">
-                    <p style="color: var(--text-muted); font-size: 11.5px;">Select an export format to download current triage intelligence and metrics:</p>
+                    <p style="color: var(--text-muted); font-size: 12px;">Select an export format to download current triage intelligence and metrics:</p>
                     <div class="export-card-list">
                         <a href="/api/export/json" download="security_ai_report.json" class="export-download-row">
                             <div class="export-row-left">
@@ -592,8 +767,8 @@
                                     <span class="icon"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2" ry="2"></rect><rect x="9" y="9" width="6" height="6"></rect></svg></span>
                                 </div>
                                 <div class="export-details">
-                                    <strong>Structured JSON Dataset</strong>
-                                    <span>Schema validated for SIEM / SOAR / ASPM pipelines</span>
+                                    <strong>Structured JSON dataset</strong>
+                                    <span>Validated for SIEM / SOAR pipelines</span>
                                 </div>
                             </div>
                             <span class="icon"><svg viewBox="0 0 24 24"><polyline points="9 18 15 12 9 6"></polyline></svg></span>
@@ -605,8 +780,8 @@
                                     <span class="icon"><svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline></svg></span>
                                 </div>
                                 <div class="export-details">
-                                    <strong>Markdown Technical Report</strong>
-                                    <span>Formatted for GitHub, GitLab issues and engineering docs</span>
+                                    <strong>Markdown technical report</strong>
+                                    <span>Formatted for issue trackers and documentation</span>
                                 </div>
                             </div>
                             <span class="icon"><svg viewBox="0 0 24 24"><polyline points="9 18 15 12 9 6"></polyline></svg></span>
@@ -618,8 +793,8 @@
                                     <span class="icon"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"></circle><line x1="22" y1="12" x2="18" y2="12"></line><line x1="6" y1="12" x2="2" y2="12"></line><line x1="12" y1="6" x2="12" y2="2"></line><line x1="12" y1="22" x2="12" y2="18"></line></svg></span>
                                 </div>
                                 <div class="export-details">
-                                    <strong>Standalone HTML Dashboard</strong>
-                                    <span>Self-contained report for executive stakeholder briefings</span>
+                                    <strong>Standalone HTML report</strong>
+                                    <span>Self-contained document for stakeholder briefings</span>
                                 </div>
                             </div>
                             <span class="icon"><svg viewBox="0 0 24 24"><polyline points="9 18 15 12 9 6"></polyline></svg></span>
@@ -635,7 +810,7 @@
                 <div class="modal-header-bar">
                     <span class="modal-header-title" id="logs-modal-title">
                         <span class="icon"><svg viewBox="0 0 24 24"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline></svg></span>
-                        Server Pipeline Audit & Activity Logs
+                        Server audit logs
                     </span>
                     <button class="modal-close-btn" id="btn-close-logs" aria-label="Close modal">
                         <span class="icon"><svg viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></span>
@@ -643,8 +818,8 @@
                 </div>
                 <div class="modal-body-content">
                     <div style="display: flex; justify-content: space-between; align-items: center;">
-                        <span style="font-size: 11px; color: var(--text-muted);" id="logs-status-line">Streaming server log file</span>
-                        <button class="btn btn-secondary btn-xs" id="btn-refresh-logs">Refresh Logs</button>
+                        <span style="font-size: 11px; color: var(--text-muted);" id="logs-status-line">Streaming server log</span>
+                        <button class="btn btn-secondary btn-xs" id="btn-refresh-logs">Refresh</button>
                     </div>
                     <pre class="log-stream-pre" id="logs-content">Loading log lines...</pre>
                 </div>
@@ -657,7 +832,7 @@
                 <div class="modal-header-bar">
                     <span class="modal-header-title" id="tos-modal-title">
                         <span class="icon"><svg viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path></svg></span>
-                        Enterprise Terms of Service & Operational SLA
+                        Terms of service & SLA
                     </span>
                     <button class="modal-close-btn" id="btn-close-tos" aria-label="Close modal">
                         <span class="icon"><svg viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></span>
@@ -665,28 +840,24 @@
                 </div>
                 <div class="modal-body-content">
                     <div class="legal-article-box">
-                        <h4>1. Authorized Telemetry & Scope of Analysis</h4>
-                        <p>CyberTriage is deployed strictly for authorized security assessment, vulnerability triage, and code remediation within systems owned or explicitly authorized by the operating entity. Unauthorized scanning or exploit payload transmission outside defined scopes is prohibited.</p>
+                        <h4>1. Authorized telemetry</h4>
+                        <p>CyberTriage is deployed for authorized security assessment, vulnerability triage, and code remediation within systems owned or explicitly authorized by the operating entity.</p>
                     </div>
                     <div class="legal-article-box">
-                        <h4>2. AI Remediation Verification Mandate</h4>
-                        <p>Remediation recommendations, code diffs, and containment rules generated by the AI triage engine must be validated in pre-production staging environments prior to production rollout. The operating organization maintains operational authority over patch deployments.</p>
-                    </div>
-                    <div class="legal-article-box">
-                        <h4>3. Service Level & Availability</h4>
-                        <p>The CyberTriage backend delivers 99.9% uptime for automated finding ingestion and batch reasoning pipelines, with real-time audit logging and deterministic fallback models during upstream API throttling.</p>
+                        <h4>2. Remediation verification</h4>
+                        <p>Remediation recommendations and code diffs generated by the triage engine should be validated in pre-production staging environments prior to production rollout.</p>
                     </div>
                 </div>
             </div>
         </div>
 
-        <!-- MODAL: PRIVACY & AI GOVERNANCE POLICY -->
+        <!-- MODAL: PRIVACY POLICY -->
         <div class="modal-backdrop" id="privacy-modal" style="display: none;" role="dialog" aria-modal="true" aria-labelledby="privacy-modal-title">
             <div class="modal-dialog">
                 <div class="modal-header-bar">
                     <span class="modal-header-title" id="privacy-modal-title">
                         <span class="icon"><svg viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg></span>
-                        Privacy & AI Data Governance Policy
+                        Privacy & data governance policy
                     </span>
                     <button class="modal-close-btn" id="btn-close-privacy" aria-label="Close modal">
                         <span class="icon"><svg viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></span>
@@ -694,16 +865,296 @@
                 </div>
                 <div class="modal-body-content">
                     <div class="legal-article-box">
-                        <h4>1. Zero Data Retention (ZDR) on Large Language Models</h4>
-                        <p>Customer telemetry, stack traces, and scanner outputs processed through the AI Triage Engine are evaluated statelessly. Prompts and completions are not used to train or refine public machine learning foundation models.</p>
+                        <h4>1. Stateless evaluation</h4>
+                        <p>Telemetry and scanner outputs processed through the triage engine are evaluated statelessly. Telemetry is not retained or shared across tenants.</p>
                     </div>
                     <div class="legal-article-box">
-                        <h4>2. Automated Telemetry Sanitization & PII Redaction</h4>
-                        <p>Raw evidence payloads undergo client and server-side secret filtering before inference. API tokens, private keys, and session cookies identified in raw headers are masked to prevent inadvertent data exposure.</p>
+                        <h4>2. PII & secret masking</h4>
+                        <p>Tokens, private keys, and session identifiers detected in raw headers are masked to prevent inadvertent data exposure.</p>
                     </div>
-                    <div class="legal-article-box">
-                        <h4>3. Regulatory Alignment</h4>
-                        <p>Data handling protocols strictly conform with SOC 2 Type II, ISO/IEC 27001, GDPR Article 32, and HIPAA security rule requirements for protected digital infrastructure telemetry.</p>
+                </div>
+            </div>
+        </div>
+
+        <!-- MODAL: ROOT-CAUSE CLUSTERS & DEDUPLICATION -->
+        <div class="modal-backdrop" id="correlation-modal" style="display: none;" role="dialog" aria-modal="true" aria-labelledby="corr-modal-title">
+            <div class="modal-dialog modal-lg">
+                <div class="modal-header-bar">
+                    <span class="modal-header-title" id="corr-modal-title">
+                        <span class="icon"><svg viewBox="0 0 24 24"><circle cx="18" cy="5" r="3"></circle><circle cx="6" cy="12" r="3"></circle><circle cx="18" cy="19" r="3"></circle><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"></line><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"></line></svg></span>
+                        Root-cause finding clusters & deduplication
+                    </span>
+                    <button class="modal-close-btn" id="btn-close-correlation" aria-label="Close modal">
+                        <span class="icon"><svg viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></span>
+                    </button>
+                </div>
+                <div class="modal-body-content">
+                    <!-- Clean Tabular Noise Reduction Ribbon -->
+                    <div class="three-col-grid" style="background-color: var(--surface-card); border: 1px solid var(--hairline); border-radius: var(--radius-control); padding: 14px 16px;">
+                        <div>
+                            <div style="font-size: 11px; color: var(--text-muted);">Raw alerts</div>
+                            <div id="corr-stat-raw" style="font-family: var(--font-mono); font-size: 20px; font-weight: 500; color: var(--text-primary); margin-top: 2px;">--</div>
+                        </div>
+                        <div>
+                            <div style="font-size: 11px; color: var(--text-muted);">Correlated clusters</div>
+                            <div id="corr-stat-clusters" style="font-family: var(--font-mono); font-size: 20px; font-weight: 500; color: var(--text-primary); margin-top: 2px;">--</div>
+                        </div>
+                        <div>
+                            <div style="font-size: 11px; color: var(--text-muted);">Noise reduction</div>
+                            <div id="corr-stat-reduction" style="font-family: var(--font-mono); font-size: 20px; font-weight: 500; color: var(--status-good-text); margin-top: 2px;">--%</div>
+                        </div>
+                    </div>
+
+                    <div style="display: flex; justify-content: space-between; align-items: center;">
+                        <div style="display: flex; gap: 8px;">
+                            <button class="btn btn-secondary btn-xs" id="btn-run-fast-cluster">
+                                <span class="icon"><svg viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg></span>
+                                Fast clustering
+                            </button>
+                            <button class="btn btn-primary btn-xs" id="btn-run-ai-cluster">
+                                <span class="icon"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg></span>
+                                <span id="btn-run-ai-cluster-text">Cluster with narratives</span>
+                            </button>
+                        </div>
+                        <span style="font-size: 11px; color: var(--text-muted); font-family: var(--font-mono);">Deterministic grouping &bull; Advisory narratives</span>
+                    </div>
+
+                    <!-- Clusters List Container -->
+                    <div id="corr-clusters-container" style="max-height: 480px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px;">
+                        <p style="color: var(--text-muted); font-size: 12px;">Run correlation to group findings into unified root causes.</p>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- MODAL: ATTACK PATHS & CHOKE POINT ANALYSIS -->
+        <div class="modal-backdrop" id="attack-paths-modal" style="display: none;" role="dialog" aria-modal="true" aria-labelledby="paths-modal-title">
+            <div class="modal-dialog modal-lg" style="max-width: 980px;">
+                <div class="modal-header-bar">
+                    <span class="modal-header-title" id="paths-modal-title">
+                        <span class="icon"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"></circle><line x1="22" y1="12" x2="18" y2="12"></line><line x1="6" y1="12" x2="2" y2="12"></line><line x1="12" y1="6" x2="12" y2="2"></line><line x1="12" y1="22" x2="12" y2="18"></line></svg></span>
+                        Adversary attack paths & deterministic choke points
+                    </span>
+                    <button class="modal-close-btn" id="btn-close-attack-paths" aria-label="Close modal">
+                        <span class="icon"><svg viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></span>
+                    </button>
+                </div>
+                <div class="modal-body-content">
+                    <!-- Clean Attack Path Telemetry Ribbon -->
+                    <div class="three-col-grid" style="background-color: var(--surface-card); border: 1px solid var(--hairline); border-radius: var(--radius-control); padding: 14px 16px;">
+                        <div>
+                            <div style="font-size: 11px; color: var(--text-muted);">Viable kill chains</div>
+                            <div id="paths-stat-total" style="font-family: var(--font-mono); font-size: 20px; font-weight: 500; color: var(--text-primary); margin-top: 2px;">--</div>
+                        </div>
+                        <div>
+                            <div style="font-size: 11px; color: var(--text-muted);">Crown-jewel targets</div>
+                            <div id="paths-stat-critical" style="font-family: var(--font-mono); font-size: 20px; font-weight: 500; color: var(--status-critical-text); margin-top: 2px;">--</div>
+                        </div>
+                        <div>
+                            <div style="font-size: 11px; color: var(--text-muted);">Critical choke points</div>
+                            <div id="paths-stat-chokepoints" style="font-family: var(--font-mono); font-size: 20px; font-weight: 500; color: var(--accent); margin-top: 2px;">--</div>
+                        </div>
+                    </div>
+
+                    <div style="display: flex; justify-content: space-between; align-items: center;">
+                        <div style="display: flex; gap: 8px;">
+                            <button class="btn btn-secondary btn-xs" id="btn-run-fast-paths">
+                                <span class="icon"><svg viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg></span>
+                                Graph discovery
+                            </button>
+                            <button class="btn btn-primary btn-xs" id="btn-run-ai-paths">
+                                <span class="icon"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg></span>
+                                <span id="btn-run-ai-paths-text">Analyze with narratives</span>
+                            </button>
+                        </div>
+                        <span style="font-size: 11px; color: var(--text-muted); font-family: var(--font-mono);">Multi-hop traversal &bull; MITRE ATT&CK &bull; Choke points</span>
+                    </div>
+
+                    <!-- Attack Paths List Container -->
+                    <div id="attack-paths-container" style="max-height: 520px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px;">
+                        <p style="color: var(--text-muted); font-size: 12px;">Evaluating multi-hop attack paths and lateral movement...</p>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- MODAL: NATURAL LANGUAGE QUERY SYNTAX & FIELD REFERENCE -->
+        <div class="modal-backdrop" id="query-guide-modal" style="display: none;" role="dialog" aria-modal="true" aria-labelledby="query-guide-title">
+            <div class="modal-dialog modal-lg" style="max-width: 820px;">
+                <div class="modal-header-bar">
+                    <span class="modal-header-title" id="query-guide-title">
+                        <span class="icon"><svg viewBox="0 0 24 24"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg></span>
+                        Natural language query engine reference & fields
+                    </span>
+                    <button class="modal-close-btn" id="btn-close-query-guide" aria-label="Close modal">
+                        <span class="icon"><svg viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></span>
+                    </button>
+                </div>
+                <div class="modal-body-content" style="max-height: 520px; overflow-y: auto; display: flex; flex-direction: column; gap: 14px;">
+                    <p style="color: var(--text-secondary); font-size: 12px;">
+                        The query engine converts natural-language analyst prompts into a strongly typed, schema-validated Filter AST evaluated deterministically against findings. The model never fabricates or hallucinates inventory.
+                    </p>
+
+                    <div>
+                        <div style="font-weight: 600; font-size: 12px; margin-bottom: 6px; color: var(--text-primary);">Sample queries (click to run)</div>
+                        <div style="display: flex; flex-direction: column; gap: 6px;" id="guide-sample-queries">
+                            <button class="sample-query-btn" data-query="Show critical findings in prod with EPSS > 40%">"Show critical findings in prod with EPSS &gt; 40%"</button>
+                            <button class="sample-query-btn" data-query="Find vulnerabilities listed on CISA KEV">"Find vulnerabilities listed on CISA KEV"</button>
+                            <button class="sample-query-btn" data-query="Show critical or high vulnerabilities on payments asset">"Show critical or high vulnerabilities on payments asset"</button>
+                            <button class="sample-query-btn" data-query="Find SQL injection or Log4j vulnerabilities">"Find SQL injection or Log4j vulnerabilities"</button>
+                            <button class="sample-query-btn" data-query="Show top 5 findings by risk">"Show top 5 findings by risk"</button>
+                            <button class="sample-query-btn" data-query="Findings where SSVC decision is ACT">"Findings where SSVC decision is ACT"</button>
+                        </div>
+                    </div>
+
+                    <div>
+                        <div style="font-weight: 600; font-size: 12px; margin-bottom: 6px; color: var(--text-primary);">Supported Filter Fields</div>
+                        <table class="syntax-fields-table">
+                            <thead>
+                                <tr>
+                                    <th>Field</th>
+                                    <th>Type</th>
+                                    <th>Supported Operators</th>
+                                    <th>Description</th>
+                                </tr>
+                            </thead>
+                            <tbody id="query-fields-tbody">
+                                <tr><td><code>severity</code></td><td>string</td><td>EQ, NEQ, IN, NOT_IN</td><td>CRITICAL, HIGH, MEDIUM, LOW</td></tr>
+                                <tr><td><code>cvss_score</code></td><td>float</td><td>EQ, GT, GTE, LT, LTE, BETWEEN</td><td>Base CVSS v3.1 score (0.0 - 10.0)</td></tr>
+                                <tr><td><code>epss_score</code></td><td>float</td><td>EQ, GT, GTE, LT, LTE, BETWEEN</td><td>EPSS exploit probability (0.0 - 1.0)</td></tr>
+                                <tr><td><code>cisa_kev_listed</code></td><td>boolean</td><td>EQ, NEQ</td><td>Cataloged in CISA Known Exploited Vulns</td></tr>
+                                <tr><td><code>asset</code></td><td>string</td><td>EQ, NEQ, CONTAINS, IN</td><td>Target hostname, server, or cloud resource</td></tr>
+                                <tr><td><code>environment</code></td><td>string</td><td>EQ, NEQ, IN</td><td>production, staging, development, internal</td></tr>
+                                <tr><td><code>category</code></td><td>string</td><td>EQ, NEQ, CONTAINS, IN</td><td>Vulnerability taxonomy class</td></tr>
+                                <tr><td><code>status</code></td><td>string</td><td>EQ, NEQ, IN</td><td>OPEN, IN_PROGRESS, RESOLVED</td></tr>
+                                <tr><td><code>priority_tier</code></td><td>string</td><td>EQ, NEQ, IN</td><td>Triage tier: P1, P2, P3, P4</td></tr>
+                                <tr><td><code>ssvc_decision</code></td><td>string</td><td>EQ, NEQ, IN</td><td>CISA SSVC decision (ACT, ATTEND, TRACK)</td></tr>
+                                <tr><td><code>composite_risk_score</code></td><td>float</td><td>EQ, GT, GTE, LT, LTE</td><td>Risk score synthesized across factors (0-100)</td></tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- MODAL: NEXT-CHECK ADVISORY PLAYBOOK -->
+        <div class="modal-backdrop" id="next-checks-modal" style="display: none;" role="dialog" aria-modal="true" aria-labelledby="nc-modal-title">
+            <div class="modal-dialog modal-lg" style="max-width: 980px;">
+                <div class="modal-header-bar">
+                    <span class="modal-header-title" id="nc-modal-title">
+                        <span class="icon"><svg viewBox="0 0 24 24"><polyline points="9 11 12 14 22 4"></polyline><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"></path></svg></span>
+                        Global verification playbooks & advisory next-checks
+                    </span>
+                    <button class="modal-close-btn" id="btn-close-next-checks" aria-label="Close modal">
+                        <span class="icon"><svg viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></span>
+                    </button>
+                </div>
+                <div class="modal-body-content">
+                    <!-- Clean Verification Telemetry Ribbon -->
+                    <div class="three-col-grid" style="background-color: var(--surface-card); border: 1px solid var(--hairline); border-radius: var(--radius-control); padding: 14px 16px;">
+                        <div>
+                            <div style="font-size: 11px; color: var(--text-muted);">Total checks planned</div>
+                            <div id="nc-stat-total" style="font-family: var(--font-mono); font-size: 20px; font-weight: 500; color: var(--text-primary); margin-top: 2px;">--</div>
+                        </div>
+                        <div>
+                            <div style="font-size: 11px; color: var(--text-muted);">Safe read-only audits</div>
+                            <div id="nc-stat-safe" style="font-family: var(--font-mono); font-size: 20px; font-weight: 500; color: var(--status-good-text); margin-top: 2px;">--</div>
+                        </div>
+                        <div>
+                            <div style="font-size: 11px; color: var(--text-muted);">Intrusive (Auth Required)</div>
+                            <div id="nc-stat-intrusive" style="font-family: var(--font-mono); font-size: 20px; font-weight: 500; color: var(--status-critical-text); margin-top: 2px;">--</div>
+                        </div>
+                    </div>
+
+                    <div style="display: flex; justify-content: space-between; align-items: center;">
+                        <div style="display: flex; gap: 8px;">
+                            <button class="btn btn-secondary btn-xs" id="btn-nc-filter-all">All checks</button>
+                            <button class="btn btn-secondary btn-xs" id="btn-nc-filter-safe">Safe only</button>
+                            <button class="btn btn-primary btn-xs" id="btn-run-batch-nc">
+                                <span class="icon"><svg viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg></span>
+                                <span id="btn-run-batch-nc-text">Refresh playbooks</span>
+                            </button>
+                        </div>
+                        <span style="font-size: 11px; color: var(--text-muted); font-family: var(--font-mono);">Deterministic rules &bull; Zero destructive payloads</span>
+                    </div>
+
+                    <!-- Next Checks Container -->
+                    <div id="next-checks-container" style="max-height: 520px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px;">
+                        <p style="color: var(--text-muted); font-size: 12px;">Loading verification playbooks...</p>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- MODAL: ANALYST SIGN-OFF & ENTERPRISE DISPATCH -->
+        <div class="modal-backdrop" id="signoff-modal" style="display: none;" role="dialog" aria-modal="true" aria-labelledby="signoff-modal-title">
+            <div class="modal-dialog modal-lg" style="max-width: 1040px;">
+                <div class="modal-header-bar">
+                    <span class="modal-header-title" id="signoff-modal-title">
+                        <span class="icon icon-sm" style="color: var(--color-brand); margin-right: 6px;">
+                            <svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line><polyline points="10 9 9 9 8 9"></polyline></svg>
+                        </span>
+                        Human-in-the-Loop Sign-off & Enterprise Dispatch
+                    </span>
+                    <button class="modal-close-btn" id="btn-close-signoff" type="button" aria-label="Close modal">
+                        <span class="icon"><svg viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></span>
+                    </button>
+                </div>
+                <div class="modal-body-content" style="max-height: 580px; overflow-y: auto; display: flex; flex-direction: column; gap: 14px;">
+                    <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--border-color); padding-bottom: 10px;">
+                        <div style="display: flex; align-items: center; gap: 8px;">
+                            <span style="font-size: 12px; color: var(--text-secondary); font-weight: 500;">Filter:</span>
+                            <select id="signoff-filter-state" class="form-control" style="width: 160px; font-size: 12px; padding: 4px 8px;">
+                                <option value="">ALL STATES</option>
+                                <option value="PENDING_REVIEW" selected>PENDING REVIEW</option>
+                                <option value="APPROVED">APPROVED</option>
+                                <option value="REJECTED">REJECTED</option>
+                                <option value="DISPATCHED">DISPATCHED</option>
+                                <option value="DRAFT">DRAFT</option>
+                            </select>
+                        </div>
+                        <div style="display: flex; gap: 8px;">
+                            <button class="btn btn-secondary btn-xs" id="btn-verify-audit">
+                                Verify audit trail
+                            </button>
+                            <button class="btn btn-secondary btn-xs" id="btn-refresh-signoff">
+                                Refresh
+                            </button>
+                        </div>
+                    </div>
+                    <div id="signoff-items-container" style="display: flex; flex-direction: column; gap: 12px;">
+                        <p style="color: var(--text-muted); font-size: 12px;">Loading signoff records...</p>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- MODAL: MILESTONE 6 ANALYTICS & POSTURE DRIFT -->
+        <div class="modal-backdrop" id="analytics-modal" style="display: none;" role="dialog" aria-modal="true" aria-labelledby="analytics-modal-title">
+            <div class="modal-dialog modal-lg" style="max-width: 1040px;">
+                <div class="modal-header-bar">
+                    <span class="modal-header-title" id="analytics-modal-title">
+                        <span class="icon icon-sm" style="color: var(--color-brand); margin-right: 6px;">
+                            <svg viewBox="0 0 24 24"><line x1="18" y1="20" x2="18" y2="10"></line><line x1="12" y1="20" x2="12" y2="4"></line><line x1="6" y1="20" x2="6" y2="14"></line></svg>
+                        </span>
+                        Supervised FP Classifier & Posture Drift Analytics
+                    </span>
+                    <button class="modal-close-btn" id="btn-close-analytics" type="button" aria-label="Close modal">
+                        <span class="icon"><svg viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></span>
+                    </button>
+                </div>
+                <div class="modal-body-content" style="max-height: 580px; overflow-y: auto; display: flex; flex-direction: column; gap: 14px;">
+                    <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--border-color); padding-bottom: 10px;">
+                        <span id="analytics-model-badge" style="font-family: var(--font-mono); font-size: 11px; color: var(--text-secondary);">Model: loading...</span>
+                        <div style="display: flex; gap: 8px;">
+                            <button class="btn btn-secondary btn-xs" id="btn-train-fp">Train FP model</button>
+                            <button class="btn btn-secondary btn-xs" id="btn-capture-snapshot">Capture snapshot</button>
+                            <button class="btn btn-secondary btn-xs" id="btn-refresh-analytics">Refresh</button>
+                        </div>
+                    </div>
+                    <div id="analytics-drift-summary" style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px;"></div>
+                    <div id="analytics-fp-container" style="display: flex; flex-direction: column; gap: 8px;">
+                        <p style="color: var(--text-muted); font-size: 12px;">Loading predictions...</p>
                     </div>
                 </div>
             </div>
@@ -711,6 +1162,6 @@
     </div>
 
     <!-- Application Javascript Logic -->
-    <script src="app.js?v=2.3.2"></script>
+    <script src="app.js?v=3.1.0"></script>
 </body>
 </html>

@@ -7,8 +7,9 @@ Implements all 13 core security grounding rules with regex and deterministic fac
 from __future__ import annotations
 import re
 import ipaddress
-from typing import List, Dict, Any, Set, Tuple, Optional
+from typing import List, Dict, Any, Set, Tuple, Optional, Union
 from grounding.models import GroundingRuleViolation
+from ai_advisory.models import Priority
 
 
 # Common CVE regex: CVE-YYYY-NNNN+
@@ -144,7 +145,7 @@ class SecurityGroundingRules:
 
     @staticmethod
     def check_rule_09_severity_escalation(
-        ai_severity: str,
+        ai_severity: Union[str, Priority],
         finding_severity: str,
         anchors: Dict[str, Any]
     ) -> List[GroundingRuleViolation]:
@@ -157,19 +158,33 @@ class SecurityGroundingRules:
             "HIGH": 4,
             "CRITICAL": 5
         }
-        
-        orig = finding_severity.upper()
-        proposed = ai_severity.upper()
 
-        if orig in severity_rank and proposed in severity_rank:
-            if severity_rank[proposed] > severity_rank[orig] + 1:
-                # E.g., Low escalated to Critical
+        orig = finding_severity.upper()
+        if isinstance(ai_severity, Priority):
+            proposed_rank: Optional[int] = ai_severity.severity_rank
+            proposed_label = ai_severity.display_name
+        else:
+            proposed_upper = str(ai_severity).upper()
+            if proposed_upper in severity_rank:
+                proposed_rank = severity_rank[proposed_upper]
+                proposed_label = proposed_upper
+            elif any(tag in proposed_upper for tag in ("P0", "P1", "P2", "P3")):
+                prio = Priority.from_str(proposed_upper)
+                proposed_rank = prio.severity_rank
+                proposed_label = prio.display_name
+            else:
+                proposed_rank = None
+                proposed_label = proposed_upper
+
+        if orig in severity_rank and proposed_rank is not None:
+            if proposed_rank > severity_rank[orig] + 1:
+                # E.g., Low escalated to Critical / P0
                 violations.append(GroundingRuleViolation(
                     rule_id="RULE-09-SEVERITY",
                     rule_name="No Unjustified Severity Escalation",
                     severity="MEDIUM",
-                    description=f"AI escalated finding severity from {orig} to {proposed} without verified critical telemetry.",
-                    offending_claim=f"Suggested Priority / Severity: {proposed}",
+                    description=f"AI escalated finding severity from {orig} to {proposed_label} without verified critical telemetry.",
+                    offending_claim=f"Suggested Priority / Severity: {proposed_label}",
                     expected_evidence=f"Original Scanner Severity: {orig}",
                     remedy="Align priority with scanner severity or explicitly justify escalation in confidence reasoning."
                 ))

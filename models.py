@@ -1,8 +1,21 @@
+"""Core Pydantic domain models for CyberTriage AI security findings and analysis reports."""
+
 from __future__ import annotations
+
 import json
-from typing import List, Dict, Any, Optional, Literal
-from pydantic import BaseModel, Field, model_validator
 from datetime import datetime, timezone
+from typing import Any, Dict, List, Literal, Optional
+
+from pydantic import BaseModel, Field, model_validator
+
+from ai_advisory.models import (
+    PRIORITY_DISPLAY_MAP,
+    PRIORITY_RANK_MAP,
+    PRIORITY_SORT_WEIGHT,
+    PRIORITY_TIER_MAP,
+    Priority,
+)
+from ai_advisory.next_check.suggester import SuggestedCheck
 
 
 class FindingMetadata(BaseModel):
@@ -40,6 +53,7 @@ class ImpactAnalysis(BaseModel):
     @model_validator(mode="before")
     @classmethod
     def normalize_impact(cls, data: Any) -> Any:
+        """Normalize string or shorthand impact dictionaries into ImpactAnalysis fields."""
         if isinstance(data, str):
             return {
                 "technical_impact": data,
@@ -67,6 +81,7 @@ class RemediationPlan(BaseModel):
     @model_validator(mode="before")
     @classmethod
     def normalize_remediation(cls, data: Any) -> Any:
+        """Normalize LLM key aliases and typos into RemediationPlan fields."""
         if isinstance(data, str):
             return {
                 "immediate_mitigation": "Apply access control or WAF filtering.",
@@ -147,7 +162,7 @@ class FindingAnalysis(BaseModel):
     remediation_effort: Literal["Low", "Medium", "High"] = Field(
         ..., description="Estimated engineering effort to remediate"
     )
-    suggested_priority: Literal["P0 - Critical", "P1 - High", "P2 - Medium", "P3 - Low"] = Field(
+    suggested_priority: Priority = Field(
         ..., description="AI suggested triage priority"
     )
     owasp_category: Optional[str] = Field(
@@ -155,6 +170,10 @@ class FindingAnalysis(BaseModel):
     )
     mitre_tactics_techniques: List[str] = Field(
         default_factory=list, description="Relevant MITRE ATT&CK techniques (e.g., T1190)"
+    )
+    next_checks: List[SuggestedCheck] = Field(
+        default_factory=list,
+        description="Logical follow-up verification checks mapped from MITRE ATT&CK taxonomy",
     )
     # Phase 2 AI Advisory Threat Intel & Deterministic Prioritization additions:
     epss_score: Optional[float] = Field(None, description="EPSS 30-day exploit probability (0.0 - 1.0)")
@@ -174,14 +193,20 @@ class FindingAnalysis(BaseModel):
     @model_validator(mode="before")
     @classmethod
     def normalize_analysis(cls, data: Any) -> Any:
+        """Normalize raw LLM analysis payloads and enforce Priority enum values."""
         if not isinstance(data, dict):
             return data
         
+        raw_dict = dict(data)
+        for sub_field in ("impact", "recommended_remediation"):
+            if isinstance(raw_dict.get(sub_field), BaseModel):
+                raw_dict[sub_field] = raw_dict[sub_field].model_dump()
+
         try:
             from pipeline.json_repair import _normalize_analysis_dict
-            normalized = _normalize_analysis_dict(dict(data))
+            normalized = _normalize_analysis_dict(raw_dict)
         except Exception:
-            normalized = dict(data)
+            normalized = raw_dict
         
         # Normalize key aliases
         if "explanation" not in normalized:
@@ -234,16 +259,11 @@ class FindingAnalysis(BaseModel):
         else:
             normalized["remediation_effort"] = raw_effort
 
-        # Normalize suggested_priority
-        raw_prio = str(normalized.get("suggested_priority", "P1 - High")).upper()
-        if "P0" in raw_prio or "CRITICAL" in raw_prio:
-            normalized["suggested_priority"] = "P0 - Critical"
-        elif "P1" in raw_prio or "HIGH" in raw_prio:
-            normalized["suggested_priority"] = "P1 - High"
-        elif "P2" in raw_prio or "MED" in raw_prio:
-            normalized["suggested_priority"] = "P2 - Medium"
-        else:
-            normalized["suggested_priority"] = "P3 - Low"
+        # Normalize suggested_priority using dedicated Priority enum
+        normalized["suggested_priority"] = Priority.from_str(
+            normalized.get("suggested_priority", Priority.P1),
+            default=Priority.P1,
+        )
 
         # Normalize mitre_tactics_techniques
         mitre = normalized.get("mitre_tactics_techniques", [])
@@ -256,10 +276,13 @@ class FindingAnalysis(BaseModel):
 
 
 class EnrichedFinding(BaseModel):
+    """Combined security finding with AI analysis, threat intel, prioritization, and next checks."""
+
     finding: SecurityFinding
     analysis: Optional[FindingAnalysis] = None
     threat_intel: Optional[Dict[str, Any]] = None
     prioritization: Optional[Dict[str, Any]] = None
+    next_checks: List[SuggestedCheck] = Field(default_factory=list)
 
 
 class BatchReportMetrics(BaseModel):
@@ -278,3 +301,37 @@ class BatchReport(BaseModel):
     generated_at: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
     metrics: BatchReportMetrics
     findings: List[EnrichedFinding]
+
+
+# Milestone 1 Finding Correlation Models re-exported
+from ai_advisory.models import (
+    RootCauseType,
+    CorrelationNarrative,
+    CorrelationCluster,
+    CorrelationReport,
+    AttackStage,
+    AttackHop,
+    AttackPathNarrative,
+    AttackPath,
+    AttackPathReport,
+    FilterOperator,
+    FilterField,
+    FilterClause,
+    StructuredFilterQuery,
+    NLQueryResult,
+    NextCheckType,
+    SafetyRating,
+    NextCheckSuggestion,
+    FindingNextCheckPlan,
+    BatchNextCheckReport,
+    ReviewState,
+    DispatchTarget,
+    RejectionReason,
+    ItemType,
+    SignoffRecord,
+    DispatchReceipt,
+    AuditEvent,
+    TransitionRequest,
+    DispatchRequest,
+)
+

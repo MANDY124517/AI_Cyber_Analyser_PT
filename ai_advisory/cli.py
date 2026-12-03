@@ -1,3 +1,5 @@
+"""Command-line interface for AI Advisory threat intelligence lookups and batch triage."""
+
 from __future__ import annotations
 import sys
 import json
@@ -15,10 +17,12 @@ from .pipeline import AIAdvisoryPipeline
 
 
 def format_table_row(cols: list[str], widths: list[int]) -> str:
+    """Format fixed-width CLI table columns separated by pipes."""
     return " | ".join(f"{c:<{w}}" for c, w in zip(cols, widths))
 
 
 def run_cli() -> None:
+    """Parse CLI arguments and run either single-CVE lookup or batch triage."""
     parser = argparse.ArgumentParser(
         description="🛡️ AI Advisory: Live Threat Intel (EPSS/KEV) & Deterministic Risk Prioritization CLI"
     )

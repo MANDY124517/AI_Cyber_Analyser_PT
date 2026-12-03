@@ -38,7 +38,8 @@ class GraniteGuardianVerifier:
         self,
         ollama_host: Optional[str] = None,
         guardian_model: Optional[str] = None
-    ):
+    ) -> None:
+        """Configure Ollama endpoint and Granite Guardian model identifier."""
         raw_host = ollama_host or os.getenv("OLLAMA_HOST", "http://127.0.0.1:11434")
         if "localhost" in raw_host:
             raw_host = raw_host.replace("localhost", "127.0.0.1")

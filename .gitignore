@@ -3,7 +3,8 @@
 # ==============================================================================
 
 # Documentation & Internal Design Artifacts
-docs/
+docs/*
+!docs/*.md
 *.pdf
 *.drawio
 
@@ -57,8 +58,6 @@ venv.bak/
 .venv/
 
 # Testing, Coverage & Quality Gates
-tests/
-test/
 .pytest_cache/
 .coverage
 .coverage.*
@@ -89,6 +88,10 @@ postman/
 scratch/
 tmp/
 temp/
+
+# Downloaded Training Datasets & Serialized ML Models
+data/training/
+logs/models/
 
 # IDE, Editors & OS Files
 .vscode/
