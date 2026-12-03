@@ -1,161 +1,210 @@
 # Known Issues, Bugs & Security Vulnerabilities Backlog
 
-> **Status:** Deferred (To be addressed after project completion)  
-> **Date Recorded:** 2026-11-26  
-> **Scope:** Full-stack audit of `pipeline/`, `schema/`, `api/`, `ai_advisory/`, `grounding/`, `static/`, and container configuration.
+> **Last Audited:** 2026-12-03  
+> **Scope:** Full-stack audit of `pipeline/`, `schema/`, `api/`, `ai_advisory/` (`attack_path/`, `correlation/`, `nl_query/`, `next_check/`, `dispatch/`, `analytics/`), `grounding/`, `static/`, `cli.py`, and container configuration.  
+> **Note:** Previously audited items fixed during Milestone 5/6 stabilization are marked **RESOLVED** in Section 5 for audit traceability; active issues remain queued for the post-project Security & Reliability Hardening Sprint.
 
 ---
 
-## Summary Matrix
+## Active Summary Matrix (Open Issues)
 
 | ID | Severity | Category | Location | Summary |
 | :--- | :--- | :--- | :--- | :--- |
 | **BUG-01** | Critical | Runtime Crash | `pipeline/ai_engine.py` | Granite Guardian check references nonexistent `SecurityContextPayload` attributes |
-| **BUG-02** | Critical | Runtime Crash | `api/server.py` | `_populate_default_signoff_items()` accesses nonexistent `analysis.remediation` |
-| **BUG-03** | High | Schema Validation | `ai_advisory/attack_path/mitre_mapper.py` | Returns `"RECONNAISSANCE"` stage not allowed by `AttackStage` Literal |
+| **BUG-03** | High | Schema Validation | `ai_advisory/attack_path/mitre_mapper.py` | Returns `"RECONNAISSANCE"` stage not allowed by `AttackStage` `Literal` |
 | **BUG-04** | High | Control Flow | `pipeline/ai_engine.py` | `_analyze_with_gemini()` can implicitly return `None` |
 | **BUG-05** | Medium | Missing Provider | `ai_advisory/nl_query/compiler.py` | `compile()` omits `anthropic` branch despite `_detect_provider()` returning it |
 | **BUG-06** | Medium | Error Handling | `ai_advisory/attack_path/narrative.py`, `ai_advisory/correlation/narrative.py` | Anthropic branches lack `try/except` fallback to heuristics |
-| **SEC-01** | High | Stored/Reflected XSS | `static/app.js` | Unescaped telemetry fields interpolated into `innerHTML` |
+| **BUG-07** | Medium | Bounds / DoS | `api/server.py` (`/api/logs`) | Unbounded negative/zero `limit` returns entire log file loaded via `readlines()` |
+| **BUG-08** | Medium | Async Blocking | `api/server.py` (`train_fp_classifier`) | Synchronous XGBoost 5-fold CV training executes directly on FastAPI `async def` event loop |
+| **BUG-09** | Medium | Lock Contention | `ai_advisory/dispatch/service.py` | `dispatch_record()` holds `self._lock` (`RLock`) across synchronous HTTP network calls |
+| **BUG-10** | Low | GitHub PR Edge Cases | `ai_advisory/dispatch/connectors/github_connector.py` | Orphan branch on partial failure, 1s timestamp collision risk on retry, unbounded PR title, whole-file overwrite |
+| **SEC-01** | High | Stored/Reflected XSS | `static/app.js` | Unescaped telemetry / `formatText()` interpolated into `innerHTML` (can also read `localStorage` API token) |
 | **SEC-02** | High | Stored/Reflected XSS | `pipeline/runner.py` | `export_html()` leaves finding/analysis prose unescaped |
 | **SEC-03** | Medium | CORS Misconfiguration | `api/server.py` | `allow_origins=["*"]` combined with `allow_credentials=True` |
-| **SEC-04** | Medium | Concurrency / Integrity | `ai_advisory/dispatch/service.py`, `ai_advisory/dispatch/audit_logger.py` | Non-atomic writes & unlocked append can corrupt JSON / SHA-256 hash chain |
 | **SEC-05** | Medium | Command Template Injection | `ai_advisory/next_check/advisor.py` | `_sanitize_for_command()` does not strip quotes, parentheses, or backslashes |
-| **SEC-06** | Low | Path Handling | `pipeline/runner.py`, `cli.py` | `export_json()` and CLI `--export` accept unbounded filesystem paths |
+| **SEC-06** | Low | Path Handling | `pipeline/runner.py`, `cli.py` | `export_json()` and CLI `--export` / `--output` accept unbounded filesystem paths |
+| **SEC-07** | Medium | Auth Fail-Open Default | `api/auth.py` | Hardcoded `DEFAULT_DEV_API_TOKEN` applies even in production if `API_AUTH_TOKEN` is unset |
+| **SEC-08** | Medium | Untrusted Deserialization | `ai_advisory/analytics/fp_classifier.py` | `joblib.load()` uses pickle deserialization without HMAC signature check |
 | **DATA-01** | High | State / Lookup Bug | `api/server.py` | `/api/findings/import` omits `.upper()` ID normalization and threat-intel enrichment |
-| **DATA-02** | Medium | Stale State | `api/server.py` | `_populate_default_signoff_items()` skips seeding if any signoff record exists on disk |
 | **DATA-03** | Medium | Grounding Accuracy | `schema/normalizer.py` | IPv4 regex extracts invalid octets/version strings into `ip_addresses` |
 | **DATA-04** | Medium | Confidence Calibration | `pipeline/json_repair.py` | `_normalize_analysis_dict()` clamps any `confidence_score < 0.90` up to `0.98` |
 | **DATA-05** | Low | False-Positive Fallback | `pipeline/runner.py` | `is_corrupted` check triggers on normal English words (`public `, `return `, `Invoice `) |
-| **TECH-01** | Low | Dead / Duplicate Code | `static/app.js`, `schema/normalizer.py`, `ai_advisory/cli.py`, `api/server.py` | Duplicate `escapeHtml`, unused `html` import, legacy `Security/` paths, deprecated `@app.on_event` |
-| **OPS-01** | Medium | Container / Config Drift | `Dockerfile`, `docker-compose.yml`, `entrypoint.sh`, `.env.example` | Divergent default models, Python 3.11 vs 3.14 pins, missing `API_AUTH_TOKEN` in Compose |
+| **DATA-06** | Medium | Dual-Write Atomicity | `ai_advisory/dispatch/service.py` | `signoff_records.json` saved before `audit_logger.record_event()`; audit write error desyncs ledger |
+| **DATA-07** | Low | ML Non-CVE Coverage | `ai_advisory/analytics/dataset_builder.py` | Unscanned OWASP Benchmark lack scanner telemetry, leaving non-CVE AppSec findings sparse without local overrides |
+| **TECH-01** | Low | Dead Code / Deprecations | `static/app.js`, `schema/normalizer.py`, `ai_advisory/cli.py`, `api/server.py` | Duplicate `escapeHtml`, unused `html` import, legacy `Security/` paths, deprecated `@app.on_event("startup")` |
+| **OPS-01** | Medium | Container / Config Drift | `Dockerfile`, `docker-compose.yml`, `entrypoint.sh`, `.env.example` | Divergent default models, Python 3.11 vs 3.14 pins, missing `API_AUTH_TOKEN` & `requirements-ml.txt` in Compose |
 
 ---
 
-## 1. Critical & High Runtime Bugs
+## 1. Runtime Bugs, Concurrency & Event-Loop Issues
 
-### BUG-01: Broken Granite Guardian Context Attributes in `analyze_grounded`
-- **Location:** `pipeline/ai_engine.py` (lines 273–300)
-- **Root Cause:** `analyze_grounded()` builds `context_summary` using `context.ports_services` and `context.cves`, neither of which exists on `SecurityContextPayload` (`schema/security_engine_schema.py`, lines 102–134, which defines `open_ports` and `findings` / `extract_grounding_anchors()`).
-- **Impact:** Whenever `ENABLE_GRANITE_GUARDIAN=true` and Ollama has the Guardian model available, `AttributeError` is raised and silently swallowed by `except Exception: pass` (line 299), skipping Granite Guardian verification without any log entry.
-- **Planned Fix:** Use `context.open_ports` and `context.extract_grounding_anchors()["valid_cves"]`, and log exceptions with `logger.warning(...)` instead of swallowing them silently.
+### BUG-01: Broken Granite Guardian Context Attributes in `analyze_grounded` (Critical)
+- **Location:** `pipeline/ai_engine.py` (lines 275–301)
+- **Root Cause:** `analyze_grounded()` builds `context_summary` using `context.ports_services` and `context.cves`, neither of which exists on `SecurityContextPayload` (`schema/security_engine_schema.py`, which defines `open_ports` and `extract_grounding_anchors()`).
+- **Impact:** Whenever `ENABLE_GRANITE_GUARDIAN=true` and Ollama has the Guardian model available, `AttributeError` is raised and silently swallowed by `except Exception: pass` (lines 300–301), skipping Granite Guardian verification with zero logging.
+- **Planned Fix:** Use `context.open_ports` and `context.extract_grounding_anchors()["valid_cves"]`, and log exceptions with `logger.warning(...)`.
 
-### BUG-02: `AttributeError` in `_populate_default_signoff_items`
-- **Location:** `api/server.py` (lines 761–766)
-- **Root Cause:** Checks `if item.analysis and item.analysis.remediation:` and reads `.short_term`, `.long_term`, and `.code_snippet`. On `FindingAnalysis` (`models.py`), the field is `recommended_remediation: RemediationPlan` with `.immediate_mitigation`, `.permanent_fix`, and `.code_sample_patch`.
-- **Impact:** Calling any `/api/advisory/signoff/*` endpoint when `dispatch_service` is empty and at least one finding has been analyzed raises `AttributeError`.
-- **Planned Fix:** Replace with `item.analysis.recommended_remediation` and map `immediate_mitigation`, `permanent_fix`, and `code_sample_patch`.
-
-### BUG-03: Invalid `AttackStage` Value in `MITREMapper`
+### BUG-03: Invalid `AttackStage` Value in `MITREMapper` (High)
 - **Location:** `ai_advisory/attack_path/mitre_mapper.py` (line 29)
-- **Root Cause:** `MAPPINGS["CVE"]["weak_ciphers"]` sets `"stage": "RECONNAISSANCE"`, which is not in the `AttackStage` `Literal` union in `ai_advisory/models.py` (lines 279–290: `INITIAL_ACCESS`, `EXECUTION`, `PERSISTENCE`, `PRIVILEGE_ESCALATION`, `CREDENTIAL_ACCESS`, `DISCOVERY`, `LATERAL_MOVEMENT`, `COLLECTION`, `EXFILTRATION`, `IMPACT`).
+- **Root Cause:** `MAPPINGS["CVE"]["weak_ciphers"]` sets `"stage": "RECONNAISSANCE"`, which is not in the `AttackStage` `Literal` union in `ai_advisory/models.py` (`INITIAL_ACCESS`, `EXECUTION`, `PERSISTENCE`, `PRIVILEGE_ESCALATION`, `CREDENTIAL_ACCESS`, `DISCOVERY`, `LATERAL_MOVEMENT`, `COLLECTION`, `EXFILTRATION`, `IMPACT`).
 - **Impact:** Constructing an `AttackHop` using that stage without `stage_override` triggers a Pydantic `ValidationError`.
 - **Planned Fix:** Change `"RECONNAISSANCE"` to `"DISCOVERY"` (or add `"RECONNAISSANCE"` to `AttackStage`).
 
-### BUG-04: Implicit `None` Return in `CybersecurityAIEngine._analyze_with_gemini`
+### BUG-04: Implicit `None` Return in `CybersecurityAIEngine._analyze_with_gemini` (High)
 - **Location:** `pipeline/ai_engine.py` (lines 351–393)
 - **Root Cause:** If the loop over `candidate_models` ends without raising or setting `last_err`, execution falls off the end and returns `None` despite the `-> FindingAnalysis` annotation.
 - **Impact:** Callers expecting `FindingAnalysis` can receive `None`.
 - **Planned Fix:** Raise `RuntimeError("Gemini API call failed: no candidate models succeeded")` if the loop exits without returning.
 
-### BUG-05: Missing Anthropic Branch in `NLQueryCompiler.compile`
-- **Location:** `ai_advisory/nl_query/compiler.py` (lines 58–105)
-- **Root Cause:** `_detect_provider()` returns `"anthropic"` when `ANTHROPIC_API_KEY` or `LLM_PROVIDER=anthropic` is configured, but `compile()` only implements branches for `gemini`, `openai`, and `ollama`.
+### BUG-05: Missing Anthropic Branch in `NLQueryCompiler.compile` (Medium)
+- **Location:** `ai_advisory/nl_query/compiler.py` (lines 70–105)
+- **Root Cause:** `_detect_provider()` returns `"anthropic"` when `ANTHROPIC_API_KEY` or `LLM_PROVIDER=anthropic` is configured, but `compile()` only handles `gemini`, `openai`, and `ollama`.
 - **Impact:** Anthropic configuration silently falls back to `_heuristic_compile()`.
 - **Planned Fix:** Implement `_compile_with_anthropic()` with `try/except` heuristic fallback.
 
-### BUG-06: Unprotected Anthropic Calls in Narrators
+### BUG-06: Unprotected Anthropic Calls in Narrators (Medium)
 - **Location:** `ai_advisory/attack_path/narrative.py` (lines 74–77), `ai_advisory/correlation/narrative.py` (lines 73–76)
-- **Root Cause:** Unlike `gemini`, `openai`, and `ollama`, the `anthropic` branches do not wrap the API call in `try/except`, and raise `ValueError` immediately if `ANTHROPIC_API_KEY` is missing.
+- **Root Cause:** Unlike `gemini`, `openai`, and `ollama`, the `anthropic` branches do not wrap the API call in `try/except`, and raise `ValueError` if `ANTHROPIC_API_KEY` is missing.
 - **Impact:** Transient API failures or missing keys cause HTTP 500 errors instead of graceful deterministic fallback.
 - **Planned Fix:** Wrap Anthropic calls in `try/except` and fall back to `_generate_offline_heuristic()`.
+
+### BUG-07: Unbounded `limit` Parameter on `/api/logs` (Medium — New)
+- **Location:** `api/server.py` (lines 1134–1141)
+- **Root Cause:** `get_logs(limit: int = 100)` has no `Query(..., ge=1, le=5000)` bounds check and calls `f.readlines()` on the entire log file before slicing `lines[-limit:]`. Passing `limit=0` or a negative integer returns the entire `server.log` file (`lines[-0:] == lines[0:]`).
+- **Impact:** Memory exhaustion and full server-log dump via API when `server.log` grows large.
+- **Planned Fix:** Enforce `limit: int = Query(100, ge=1, le=2000)` and read only the tail via `collections.deque(f, maxlen=limit)`.
+
+### BUG-08: Synchronous ML Training Blocking Async Event Loop (Medium — New)
+- **Location:** `api/server.py` (`train_fp_classifier`, lines 961–976)
+- **Root Cause:** `train_fp_classifier()` is declared `async def` but calls `analytics_pipeline.train_classifier(...)` synchronously, running 5-fold `StratifiedGroupKFold` XGBoost fitting on the main asyncio event loop thread.
+- **Impact:** Blocks concurrent FastAPI HTTP requests (including `/health` probes) for several seconds when `use_public_dataset=True`.
+- **Planned Fix:** Run training via `await asyncio.to_thread(analytics_pipeline.train_classifier, ...)`.
+
+### BUG-09: Holding Thread Lock Across Synchronous External HTTP Calls (Medium — New)
+- **Location:** `ai_advisory/dispatch/service.py` (`dispatch_record`, lines 310–355)
+- **Root Cause:** `DispatchService.dispatch_record()` holds `self._lock` (`RLock`) while invoking `connector.dispatch(...)`, which executes blocking `httpx.Client(timeout=20.0)` requests to Jira, GitHub, or ServiceNow.
+- **Impact:** Serializes and stalls `get_record()`, `list_records()`, and `transition_record()` across the entire API server for up to 20s during slow external webhook calls.
+- **Planned Fix:** Validate state under `self._lock`, release lock during outbound `connector.dispatch(...)`, then re-acquire lock to commit receipt/state transition cleanly.
+
+### BUG-10: Live `GITHUB_PR` Flow Atomicity & Formatting Edge Cases (Low — New)
+- **Location:** `ai_advisory/dispatch/connectors/github_connector.py` (lines 259, 310–368)
+- **Root Cause:**
+  1. Creating a remediation ref (`POST /git/refs`), committing content (`PUT /contents`), and opening a PR (`POST /pulls`) occur sequentially with no cleanup if a later step fails (leaving an orphaned branch on GitHub).
+  2. `422` ref collision retry appends 1-second timestamp granularity (`int(timestamp)`), which can still collide within the same second.
+  3. `pr_title` does not strip embedded newlines or enforce GitHub length limits.
+  4. When `file_path` points to an existing source file (not `.patch`/`.diff`), `_build_patch_file_content()` overwrites that file with a Markdown remediation report instead of applying a contextual diff.
+- **Planned Fix:** Clean up created ref on downstream API error, append `uuid4().hex[:6]` on branch retry, sanitize/truncate PR titles, and require explicit confirmation/extension routing before modifying existing source files.
 
 ---
 
 ## 2. Security & Integrity Vulnerabilities
 
-### SEC-01: DOM XSS via Unescaped `innerHTML` in Web Console
-- **Location:** `static/app.js` (lines 1386–1435, 1608–1719)
-- **Root Cause:** `renderAttackPathsModal`, `updateFindingAttackPathTab`, `createNextCheckCard`, and `renderNextChecksModal` interpolate untrusted strings (`p.title`, `p.choke_point_asset`, `p.choke_point_rationale`, `p.target_crown_jewel`, `p.narrative.executive_scenario`, `s.check_id`, `s.title`, `s.rationale`, `s.expected_positive_indicator`, `p.finding_title`) directly into `innerHTML` without `escapeHtml()`.
-- **Impact:** Scanner payloads or finding titles containing HTML/JS (e.g., XSS test findings) can execute arbitrary JavaScript in the analyst's browser.
-- **Planned Fix:** Escape all interpolated values with `escapeHtml()` or construct DOM nodes via `textContent`.
+### SEC-01: DOM XSS via Unescaped `innerHTML` & `formatText()` in Web Console (High)
+- **Location:** `static/app.js` (lines 1085–1093, 1386–1435, 1608–1625, 1685, 1706–1719)
+- **Root Cause:** `renderAttackPathsModal`, `updateFindingAttackPathTab`, `createNextCheckCard`, and `renderNextChecksModal` interpolate untrusted strings (`p.title`, `p.choke_point_asset`, `p.choke_point_rationale`, `p.target_crown_jewel`, `p.finding_id`, `p.finding_title`, `p.asset`, `s.check_id`, `s.title`, `e.message`) or unescaped `formatText(...)` directly into `innerHTML` without `escapeHtml()`.
+- **Impact:** Scanner payloads or finding titles containing HTML/JS can execute arbitrary JavaScript in the analyst's browser—and with `cybertriage_api_token` stored in `localStorage` (`static/app.js:8`), XSS can exfiltrate the API bearer token.
+- **Planned Fix:** Escape inside `formatText()`, ensure all dynamic interpolations in `innerHTML` pass through `escapeHtml()`, or build DOM nodes exclusively with `textContent`.
 
-### SEC-02: Unescaped HTML in Standalone Report Exports
+### SEC-02: Unescaped HTML in Standalone Report Exports (High)
 - **Location:** `pipeline/runner.py` (`export_html`, lines 367–420)
 - **Root Cause:** Only `code_sample_patch` replaces `<` and `>`; finding titles, asset names, executive summaries, explanations, and remediation steps are inserted raw into HTML.
-- **Impact:** Opening an exported HTML report containing XSS payload evidence can execute embedded scripts locally.
+- **Impact:** Opening an exported HTML report containing XSS payload evidence executes embedded scripts locally.
 - **Planned Fix:** Apply `html.escape(..., quote=True)` to all dynamic strings rendered in `export_html()`.
 
-### SEC-03: Permissive CORS Configuration
-- **Location:** `api/server.py` (lines 106–112)
+### SEC-03: Permissive CORS Configuration (Medium)
+- **Location:** `api/server.py` (lines 115–121)
 - **Root Cause:** `CORSMiddleware` sets `allow_origins=["*"]` with `allow_credentials=True`.
-- **Impact:** Allows arbitrary external origins to issue credentialed/cross-origin requests when hosted beyond localhost.
-- **Planned Fix:** Restrict `allow_origins` via an environment variable (e.g., `CORS_ALLOWED_ORIGINS`) defaulting to `["http://127.0.0.1:8000", "http://localhost:8000"]` and disable `allow_credentials` unless explicitly required.
+- **Impact:** Allows arbitrary external origins to issue cross-origin requests when hosted beyond localhost.
+- **Planned Fix:** Restrict `allow_origins` via an environment variable (`CORS_ALLOWED_ORIGINS`) defaulting to `["http://127.0.0.1:8000", "http://localhost:8000"]`.
 
-### SEC-04: Non-Atomic Persistence & Hash-Chain Race Conditions
-- **Location:** `ai_advisory/dispatch/service.py` (lines 72–80), `ai_advisory/dispatch/audit_logger.py` (lines 55–107)
-- **Root Cause:** `_save_records()` writes directly to `signoff_records.json`, and `AuditLogger.record_event()` reads the last hash and appends without synchronization.
-- **Impact:** Concurrent API requests can interleave reads/writes, truncating `signoff_records.json` or producing forked `previous_event_hash` values that fail `verify_integrity()`.
-- **Planned Fix:** Protect writes with a `threading.Lock` (and file lock if multi-worker) and use atomic temp-file + `os.replace()` for `signoff_records.json`.
-
-### SEC-05: Incomplete Shell Sanitization in `NextCheckAdvisor`
+### SEC-05: Incomplete Shell Sanitization in `NextCheckAdvisor` (Medium)
 - **Location:** `ai_advisory/next_check/advisor.py` (lines 32–37)
 - **Root Cause:** `_sanitize_for_command()` removes `[\r\n\x00;`$|&><]` but allows `'`, `"`, `(`, `)`, and `\`, which can break out of quoted templates such as `'{target_url}'`.
 - **Impact:** Untrusted finding fields could alter suggested CLI commands when copied/executed by an operator.
 - **Planned Fix:** Use `shlex.quote()` or strict allow-list character filtering on interpolated command arguments.
 
-### SEC-06: Unbounded Export File Paths
-- **Location:** `pipeline/runner.py` (`export_json`, lines 276–281), `cli.py` (`--export` / `--output`)
-- **Root Cause:** Writes directly to user-supplied paths without checking base directory boundaries.
-- **Planned Fix:** Validate or normalize export destinations when invoked from non-CLI contexts.
+### SEC-06: Unbounded Export File Paths (Low)
+- **Location:** `pipeline/runner.py` (`export_json`), `cli.py` (`_write_export_file` / `--export` / `--output`)
+- **Root Cause:** Writes directly to user-supplied paths without validating base directory boundaries when called outside local operator CLI sessions.
+- **Planned Fix:** Validate/restrict destination directories if invoked from remote API contexts.
+
+### SEC-07: Fail-Open Default Dev API Token When `API_AUTH_TOKEN` Is Unset (Medium — New)
+- **Location:** `api/auth.py` (lines 12, 25–28)
+- **Root Cause:** `get_expected_api_token()` unconditionally returns `"cybertriage-dev-token"` whenever `API_AUTH_TOKEN` is missing or empty, regardless of deployment environment (`ENV=production` or container startup without `.env`).
+- **Impact:** Any production/staging deployment started without configuring `API_AUTH_TOKEN` silently falls back to a publicly known static secret.
+- **Planned Fix:** Require explicit opt-in (`ALLOW_DEFAULT_DEV_TOKEN=true` or local dev detection) and fail closed on startup / return `503`/`401` if `API_AUTH_TOKEN` is unset in production mode.
+
+### SEC-08: Arbitrary Code Execution Risk via Unverified `joblib.load()` (Medium — New)
+- **Location:** `ai_advisory/analytics/fp_classifier.py` (`_load_model`, lines 163–169)
+- **Root Cause:** Loads `logs/models/fp_classifier.joblib` via `joblib.load()`, which uses Python `pickle` deserialization with no cryptographic HMAC verification.
+- **Impact:** If `logs/models/` is writable by a low-privilege user or tampered volume mount, arbitrary Python code executes on server startup.
+- **Planned Fix:** Store a SHA-256 / HMAC signature of `.joblib` bytes inside `fp_model.json` (verified before `joblib.load()`), or serialize model weights via native XGBoost JSON (`Booster.save_model("*.ubj"/"*.json")`) rather than `pickle`.
 
 ---
 
 ## 3. Logic, Data & Calibration Bugs
 
-### DATA-01: Case-Sensitivity & Missing Enrichment on `/api/findings/import`
-- **Location:** `api/server.py` (lines 214–216, 353)
+### DATA-01: Case-Sensitivity & Missing Enrichment on `/api/findings/import` (High)
+- **Location:** `api/server.py` (lines 213–233)
 - **Root Cause:** Imported findings are stored under `state[finding.id]` without `.upper()` and without calling `runner.enrich_threat_intel(finding)`. Meanwhile, `get_finding`, `delete_finding`, and `analyze_finding` normalize lookups via `finding_id.upper()`.
 - **Impact:** Findings imported with lowercase IDs return `404` on single-finding endpoints, and imported findings lack EPSS/KEV/SSVC metadata until analyzed.
 - **Planned Fix:** Normalize `finding.id = finding.id.upper()` on import and populate `threat_intel` and `prioritization` using `runner.enrich_threat_intel(finding)`.
 
-### DATA-02: Stale Sign-Off Registry Prevents Seeding New Findings/Clusters/Paths
-- **Location:** `api/server.py` (lines 755–756)
-- **Root Cause:** `_populate_default_signoff_items()` returns early whenever `dispatch_service.list_records()` is non-empty (which loads persisted `logs/signoff_records.json` on startup).
-- **Impact:** Newly imported findings, generated correlation clusters, and generated attack paths are never registered for sign-off if any prior sign-off record exists on disk.
-- **Planned Fix:** Register missing IDs individually (`if not dispatch_service.get_record(item_id): ...`) instead of returning early when the registry is non-empty.
-
-### DATA-03: Unvalidated IPv4 Extraction in Normalizer
+### DATA-03: Unvalidated IPv4 Extraction in Normalizer (Medium)
 - **Location:** `schema/normalizer.py` (line 171)
 - **Root Cause:** `re.findall(r"\b(?:\d{1,3}\.){3}\d{1,3}\b", ...)` does not verify octet bounds (`0 <= octet <= 255`) using `ipaddress.ip_address`.
-- **Impact:** Version strings or invalid dotted quads in evidence can pollute `TargetAsset.ip_addresses`.
+- **Impact:** Version strings or invalid dotted quads in evidence pollute `TargetAsset.ip_addresses`.
 - **Planned Fix:** Validate extracted candidates with `ipaddress.IPv4Address(...)` before appending.
 
-### DATA-04: Aggressive Confidence Score Overwrite in `json_repair`
-- **Location:** `pipeline/json_repair.py` (lines 424–426)
+### DATA-04: Aggressive Confidence Score Overwrite in `json_repair` (Medium)
+- **Location:** `pipeline/json_repair.py` (lines 424–431)
 - **Root Cause:** `_normalize_analysis_dict()` rewrites any numeric `confidence_score < 0.90` to `0.98`.
-- **Impact:** Legitimate `MEDIUM` or `LOW` confidence scores returned by an LLM (e.g., `0.45` on weak telemetry) are silently inflated to `0.98`.
+- **Impact:** Legitimate `MEDIUM` or `LOW` confidence scores returned by an LLM are silently inflated to `0.98`.
 - **Planned Fix:** Clamp scores strictly to `[0.0, 1.0]` without artificially inflating valid scores below `0.90`.
 
-### DATA-05: Overly Broad `is_corrupted` Heuristic in `FindingsPipelineRunner`
-- **Location:** `pipeline/runner.py` (lines 118–125)
+### DATA-05: Overly Broad `is_corrupted` Heuristic in `FindingsPipelineRunner` (Low)
+- **Location:** `pipeline/runner.py` (lines 115–120)
 - **Root Cause:** Flags `executive_summary` as corrupted code if it contains substrings like `"public "`, `"return "`, `"import "`, or `"Invoice "`.
 - **Impact:** Valid executive summaries mentioning `"public facing"`, `"return value"`, or `"Invoice API"` are discarded and overwritten by the fallback narrative.
-- **Planned Fix:** Restrict detection to actual code syntax markers (e.g., leading `def `, `class `, `public class `, braces/semicolons, or markdown fences) rather than common English words.
+- **Planned Fix:** Restrict detection to structural code syntax markers (e.g., leading `def `, `class `, `public class `, braces/semicolons, or markdown fences).
+
+### DATA-06: Two-Phase State vs. Audit Ledger Write Ordering (Medium — New)
+- **Location:** `ai_advisory/dispatch/service.py` (lines 288–299, 352–368)
+- **Root Cause:** Both `transition_record()` and `dispatch_record()` persist `signoff_records.json` via `_save_records()` *before* appending the hash-chained event via `self.audit_logger.record_event(...)`.
+- **Impact:** If appending to `dispatch_audit.jsonl` fails due to disk/permission errors, the state change persists without a corresponding audit event.
+- **Planned Fix:** Record/validate the audit entry alongside state mutation or compensate/roll back `_records` & `signoff_records.json` if `record_event()` fails.
+
+### DATA-07: Limited Non-CVE AppSec Training Coverage Without Scanned OWASP Output (Low — New)
+- **Location:** `ai_advisory/analytics/dataset_builder.py` (lines 366–403)
+- **Root Cause:** `owasp_expectedresults-1.2.csv` lacks SAST scanner telemetry features, so unscanned OWASP rows are excluded by default (`include_unscanned_owasp=False`). Consequently, `fp_training_dataset.csv` (`2,000` CVE rows + `16` internal signoffs) biases calibrated XGBoost scores on unseen non-CVE findings (`has_cve=0`, `epss_score=0`) toward `~36%` (`UNCERTAIN`) until analysts label more non-CVE overrides.
+- **Planned Fix:** Add companion OWASP Benchmark scanner report ingestion (`Semgrep` / `SpotBugs` SARIF parser) to provide genuine non-CVE SAST true-positive vs. false-positive features.
 
 ---
 
 ## 4. Cleanup, Dead Code & Deployment Drift
 
-### TECH-01: Minor Code Hygiene & Legacy References
-- **Duplicate `escapeHtml`:** Defined twice in `static/app.js` (lines 1095–1098 and 1657–1665); remove the incomplete first definition.
-- **Unused import:** `import html` in `schema/normalizer.py` (line 11) is unused (and should instead be leveraged if HTML escaping is added).
+### TECH-01: Minor Code Hygiene, Duplicate Helpers & Deprecations (Low)
+- **Duplicate `escapeHtml`:** Defined twice in `static/app.js` (lines 1095–1098 without quote escaping, and lines 1657–1665 with quote escaping); remove the incomplete first definition.
+- **Unused import:** `import html` in `schema/normalizer.py` (line 11) is unused.
 - **Legacy `Security/` paths:** `ai_advisory/narrative/generator.py` (line 35) and `ai_advisory/cli.py` (line 80) reference a non-existent `Security/` subdirectory.
-- **Misleading field catalog text:** `api/server.py` (line 661) describes `priority_tier` as `(P1, P2, P3, P4)` instead of `(P0, P1, P2, P3)`.
-- **Deprecated startup hook:** `api/server.py` (line 155) uses `@app.on_event("startup")`, which emits FastAPI deprecation warnings; migrate to a `lifespan` context manager.
+- **Misleading field catalog text:** `api/server.py` (line 667) describes `priority_tier` as `(P1, P2, P3, P4)` instead of `(P0, P1, P2, P3)`.
+- **Deprecated startup hook:** `api/server.py` (line 164) uses `@app.on_event("startup")`, emitting FastAPI deprecation warnings; migrate to a `lifespan` context manager (queued in Part 7).
 - **No-op `--verbose` flag:** `ai_advisory/cli.py` (line 123) evaluates `if args.verbose or True:`, always printing narratives regardless of `--verbose`.
 
-### OPS-01: Container & Configuration Alignment
+### OPS-01: Container, Runtime & ML Dependency Alignment (Medium)
 - **Model defaults drift:** `Dockerfile` pulls `hermes3:3b`, `.env.example` / `.env` default to `qwen2.5:7b`, and `entrypoint.sh` defaults to `ibm/granite3-guardian:8b`.
-- **Python runtime alignment:** `Dockerfile` uses `python:3.11-slim` while `requirements.txt` pins package versions tested under Python 3.14 (`fastapi==0.141.1`, `uvicorn[standard]==0.52.4`, `pydantic==2.13.5`, `pytest==9.1.1`, `rich==15.0.0`). Verify Docker builds against `python:3.11-slim` or bump the base image to match CI.
-- **Docker Compose auth secret:** `docker-compose.yml` does not set `API_AUTH_TOKEN`, causing containerized deployments to fall back to `DEFAULT_DEV_API_TOKEN` (`"cybertriage-dev-token"`).
+- **Python runtime alignment:** `Dockerfile` uses `python:3.11-slim` while `requirements.txt` and `requirements-ml.txt` pin package versions tested under `Python 3.14.7`.
+- **Docker ML & Auth configuration:** `Dockerfile` does not copy/install `requirements-ml.txt` (needed if XGBoost training is used inside containers), and `docker-compose.yml` does not set `API_AUTH_TOKEN`, falling back to `DEFAULT_DEV_API_TOKEN` (`"cybertriage-dev-token"`).
+
+---
+
+## 5. Resolved Issues (Audit History)
+
+| ID | Prior Issue | Resolution Summary | Verified Location |
+| :--- | :--- | :--- | :--- |
+| **BUG-02** | `AttributeError` in `_populate_default_signoff_items()` accessing nonexistent `analysis.remediation` | Replaced with `item.analysis.recommended_remediation` (`.immediate_mitigation`, `.permanent_fix`, `.code_sample_patch`) | `api/server.py` (lines 752–778), verified by `test_dispatch.py` |
+| **SEC-04** | Non-atomic JSON writes and unlocked SHA-256 hash-chain appends in dispatch store | Protected `DispatchService` & `AuditLogger` with `threading.RLock` + atomic `tempfile.mkstemp` / `os.fsync` / `os.replace()` | `ai_advisory/dispatch/service.py`, `audit_logger.py`, verified by 10-thread concurrency test |
+| **DATA-02** | Early `if dispatch_service.list_records(): return` blocked registering newly imported findings/clusters/paths | Replaced with incremental `upsert_pending_proposal()` sync preserving existing approvals/edits | `api/server.py` (lines 781–853), `service.py` (lines 149–194) |
+| **SUB-MODEL** | `FindingAnalysis.normalize_analysis()` overwrote pre-built `ImpactAnalysis` / `RemediationPlan` instances | Converted `BaseModel` sub-fields via `.model_dump()` before `_normalize_analysis_dict()` | `models.py` (lines 200–205) |
+| **CLI-01** | `cli.py` passed unsupported `provider=` arg to `CorrelationPipeline`/`AttackPathPipeline`/`NLQueryPipeline`, dropped `analyze --model/--guardian`, and crashed on missing export dirs / `None` analysis | Wired narrators/compilers cleanly, added `_write_export_file()` & `_load_findings_and_runner()`, escaped Rich markup (`escape_markup`), fixed exit codes (`sys.exit(1)`) | `cli.py` (verified across 8 CLI subcommands) |

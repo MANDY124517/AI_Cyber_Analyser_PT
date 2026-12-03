@@ -257,6 +257,14 @@ class TestSupervisedFPClassifier(unittest.TestCase):
         self.assertAlmostEqual(pred_mem.false_positive_probability, pred_disk.false_positive_probability, delta=1e-6)
         self.assertLess(pred_disk.false_positive_probability, 0.25)
 
+        # Corrupt/unreadable .joblib reverts cleanly to cold-start priors instead of misinterpreting XGB importances
+        with open(self.clf.joblib_path, "wb") as f:
+            f.write(b"not-a-valid-joblib-pickle")
+        fallback_clf = SupervisedFPClassifier(model_path=self.model_path, joblib_path=self.clf.joblib_path)
+        self.assertIsNone(fallback_clf._sklearn_pipeline)
+        self.assertTrue(fallback_clf.used_cold_start_prior)
+        self.assertEqual(fallback_clf.model_version, "fp-coldstart-prior-v1")
+
 
 class TestPostureDriftTracker(unittest.TestCase):
     """Tests snapshot delta computation, drift classification, and Priority MTTR."""

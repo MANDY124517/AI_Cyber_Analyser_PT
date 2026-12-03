@@ -2313,5 +2313,69 @@ async function loadAnalyticsDashboard() {
     }
 }
 
+// =============================================================================
+// TOP ACTION BAR DROPDOWN MENUS
+// =============================================================================
+(function initTopDropdowns() {
+    const dropdowns = Array.from(document.querySelectorAll('.top-dropdown'));
+    if (dropdowns.length === 0) return;
+
+    function closeAllDropdowns(exceptDropdown = null) {
+        dropdowns.forEach(dd => {
+            if (dd === exceptDropdown) return;
+            const trigger = dd.querySelector('.top-dropdown-trigger');
+            const menu = dd.querySelector('.top-dropdown-menu');
+            if (trigger) trigger.setAttribute('aria-expanded', 'false');
+            if (menu) menu.hidden = true;
+        });
+    }
+
+    function positionMenu(trigger, menu) {
+        const rect = trigger.getBoundingClientRect();
+        const menuWidth = Math.max(menu.offsetWidth || 204, 204);
+        const rightAlignedLeft = rect.right - menuWidth;
+        const clampedLeft = Math.max(12, Math.min(rightAlignedLeft, window.innerWidth - menuWidth - 12));
+        menu.style.top = `${Math.round(rect.bottom + 6)}px`;
+        menu.style.left = `${Math.round(clampedLeft)}px`;
+    }
+
+    dropdowns.forEach(dd => {
+        const trigger = dd.querySelector('.top-dropdown-trigger');
+        const menu = dd.querySelector('.top-dropdown-menu');
+        if (!trigger || !menu) return;
+
+        trigger.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            const isOpen = trigger.getAttribute('aria-expanded') === 'true';
+            closeAllDropdowns();
+            if (!isOpen) {
+                trigger.setAttribute('aria-expanded', 'true');
+                menu.hidden = false;
+                positionMenu(trigger, menu);
+            }
+        });
+
+        menu.querySelectorAll('.top-dropdown-item').forEach(item => {
+            item.addEventListener('click', () => {
+                closeAllDropdowns();
+            });
+        });
+    });
+
+    document.addEventListener('click', (ev) => {
+        if (!ev.target.closest('.top-dropdown')) {
+            closeAllDropdowns();
+        }
+    });
+
+    document.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Escape') {
+            closeAllDropdowns();
+        }
+    });
+
+    window.addEventListener('resize', () => closeAllDropdowns());
+})();
+
 
 

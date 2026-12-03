@@ -168,6 +168,20 @@ class SupervisedFPClassifier:
                     logger.warning(f"Could not load sklearn/joblib pipeline from {self.joblib_path}: {e}")
                     self._sklearn_pipeline = None
 
+            if (
+                self._sklearn_pipeline is None
+                and (
+                    self.metrics.backend != "pure_python_logreg"
+                    or "xgb" in self.model_version
+                    or "sklearn" in self.model_version
+                )
+            ):
+                self.model_version = "fp-coldstart-prior-v1"
+                self.used_cold_start_prior = True
+                self.bias = COLD_START_BIAS
+                self.weights = dict(COLD_START_WEIGHTS)
+                self._sklearn_feature_directions = {}
+
     def _save_model(self) -> None:
         """Atomically persist metadata JSON and weights to disk."""
         abs_path = os.path.abspath(self.model_path)
