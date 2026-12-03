@@ -49,6 +49,14 @@ from ai_advisory.correlation import CorrelationPipeline
 from ai_advisory.attack_path import AttackPathPipeline
 from ai_advisory.nl_query import NLQueryPipeline
 from ai_advisory.next_check import NextCheckPipeline, suggest_next_checks
+from ai_advisory.analytics import (
+    AnalyticsPipeline,
+    ClassifierMetrics,
+    ClassifierStatus,
+    DriftSnapshot,
+    FalsePositivePrediction,
+    PostureDriftReport,
+)
 from ai_advisory.dispatch import (
     DispatchService,
     ReviewState,
@@ -121,6 +129,7 @@ correlation_pipeline = CorrelationPipeline()
 nl_query_pipeline = NLQueryPipeline()
 next_check_pipeline = NextCheckPipeline()
 dispatch_service = DispatchService()
+analytics_pipeline = AnalyticsPipeline()
 
 # In-memory store of enriched findings for interactive updates
 state: Dict[str, EnrichedFinding] = {}
@@ -920,6 +929,105 @@ async def dispatch_signoff_item(req: DispatchRequest) -> DispatchReceipt:
     except Exception as e:
         logger.error(f"Dispatch failed for item '{req.item_id}': {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=f"Dispatch failed: {str(e)}")
+
+
+# ==============================================================================
+# Milestone 6: Supervised False-Positive Classifier & Posture Drift Analytics
+# ==============================================================================
+class FPPredictRequest(BaseModel):
+    """Optional filter payload for batch FP prediction."""
+
+    finding_ids: Optional[List[str]] = None
+
+
+class SnapshotCreateRequest(BaseModel):
+    """Optional label payload for capturing a posture snapshot."""
+
+    label: Optional[str] = None
+
+
+@api_router.get("/api/analytics/fp-classifier/status", response_model=ClassifierStatus)
+async def get_fp_classifier_status() -> ClassifierStatus:
+    """Return current FP classifier version, cold-start status, metrics, and top weights."""
+    return analytics_pipeline.classifier_status()
+
+
+@api_router.post("/api/analytics/fp-classifier/train", response_model=ClassifierMetrics)
+async def train_fp_classifier() -> ClassifierMetrics:
+    """Train the supervised false-positive classifier from Milestone 5 analyst sign-off history."""
+    _populate_default_signoff_items()
+    records = dispatch_service.list_records()
+    return analytics_pipeline.train_classifier(
+        signoff_records=records,
+        findings_by_id=state,
+    )
+
+
+@api_router.post("/api/analytics/fp-classifier/predict", response_model=Dict[str, Any])
+async def predict_false_positives(
+    req: Optional[FPPredictRequest] = Body(None),
+) -> Dict[str, Any]:
+    """Predict false-positive probabilities and feature explanations for active findings."""
+    target_items = list(state.values())
+    if req and req.finding_ids:
+        wanted = {fid.upper() for fid in req.finding_ids}
+        target_items = [item for item in target_items if item.finding.id.upper() in wanted]
+
+    records = dispatch_service.list_records()
+    predictions: List[FalsePositivePrediction] = analytics_pipeline.predict_false_positives(
+        items=target_items,
+        signoff_records=records,
+    )
+    return {
+        "total": len(predictions),
+        "likely_false_positive_count": sum(
+            1 for p in predictions if p.predicted_label == "LIKELY_FALSE_POSITIVE"
+        ),
+        "predictions": [p.model_dump() for p in predictions],
+    }
+
+
+@api_router.post("/api/analytics/posture-drift/snapshot", response_model=DriftSnapshot)
+async def capture_posture_snapshot(
+    req: Optional[SnapshotCreateRequest] = Body(None),
+) -> DriftSnapshot:
+    """Capture and persist a timestamped posture snapshot of current active findings."""
+    cluster_cnt = len(correlation_clusters)
+    label = req.label if req else None
+    return analytics_pipeline.capture_snapshot(
+        items=list(state.values()),
+        cluster_count=cluster_cnt,
+        label=label,
+    )
+
+
+@api_router.get("/api/analytics/posture-drift/snapshots", response_model=Dict[str, Any])
+async def list_posture_snapshots() -> Dict[str, Any]:
+    """List recorded release posture snapshots chronologically."""
+    snaps = analytics_pipeline.drift_tracker.list_snapshots()
+    return {
+        "total": len(snaps),
+        "snapshots": [s.model_dump() for s in snaps],
+    }
+
+
+@api_router.get("/api/analytics/posture-drift", response_model=PostureDriftReport)
+async def get_posture_drift(
+    baseline_id: Optional[str] = Query(None, description="Optional baseline snapshot ID"),
+    current_id: Optional[str] = Query(None, description="Optional target snapshot ID"),
+) -> PostureDriftReport:
+    """Compute posture drift deltas, MTTR by Priority, and noise-suppression savings."""
+    _populate_default_signoff_items()
+    try:
+        return analytics_pipeline.compute_posture_drift(
+            current_items=list(state.values()),
+            cluster_count=len(correlation_clusters),
+            signoff_records=dispatch_service.list_records(),
+            baseline_id=baseline_id,
+            current_id=current_id,
+        )
+    except KeyError as e:
+        raise HTTPException(status_code=404, detail=str(e))
 
 
 # Grounding & Schema Endpoints

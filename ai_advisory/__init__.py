@@ -44,6 +44,18 @@ from .next_check import (
     SuggestedCheck,
     suggest_next_checks,
 )
+from .analytics import (
+    AnalyticsPipeline,
+    SupervisedFPClassifier,
+    PostureDriftTracker,
+    FeatureContribution,
+    FalsePositivePrediction,
+    ClassifierMetrics,
+    ClassifierStatus,
+    DriftSnapshot,
+    MTTRBreakdown,
+    PostureDriftReport,
+)
 
 __all__ = [
     "Priority",
@@ -82,5 +94,15 @@ __all__ = [
     "NextCheckSuggester",
     "SuggestedCheck",
     "suggest_next_checks",
+    "AnalyticsPipeline",
+    "SupervisedFPClassifier",
+    "PostureDriftTracker",
+    "FeatureContribution",
+    "FalsePositivePrediction",
+    "ClassifierMetrics",
+    "ClassifierStatus",
+    "DriftSnapshot",
+    "MTTRBreakdown",
+    "PostureDriftReport",
     "AIAdvisoryPipeline",
 ]

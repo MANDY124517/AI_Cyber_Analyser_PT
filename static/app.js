@@ -2163,5 +2163,155 @@ function renderSignoffItems(items) {
     });
 }
 
+// =============================================================================
+// MILESTONE 6: SUPERVISED FP CLASSIFIER & POSTURE DRIFT ANALYTICS
+// =============================================================================
+const analyticsModal = document.getElementById('analytics-modal');
+const btnOpenAnalytics = document.getElementById('btn-open-analytics');
+const btnCloseAnalytics = document.getElementById('btn-close-analytics');
+const btnTrainFp = document.getElementById('btn-train-fp');
+const btnCaptureSnapshot = document.getElementById('btn-capture-snapshot');
+const btnRefreshAnalytics = document.getElementById('btn-refresh-analytics');
+const analyticsModelBadge = document.getElementById('analytics-model-badge');
+const analyticsDriftSummary = document.getElementById('analytics-drift-summary');
+const analyticsFpContainer = document.getElementById('analytics-fp-container');
+
+if (btnOpenAnalytics && analyticsModal) {
+    btnOpenAnalytics.addEventListener('click', () => {
+        analyticsModal.style.display = 'flex';
+        loadAnalyticsDashboard();
+    });
+}
+
+if (btnCloseAnalytics && analyticsModal) {
+    btnCloseAnalytics.addEventListener('click', () => {
+        analyticsModal.style.display = 'none';
+    });
+}
+
+if (btnRefreshAnalytics) {
+    btnRefreshAnalytics.addEventListener('click', () => loadAnalyticsDashboard());
+}
+
+if (btnTrainFp) {
+    btnTrainFp.addEventListener('click', async () => {
+        try {
+            const resp = await fetch('/api/analytics/fp-classifier/train', { method: 'POST' });
+            if (!resp.ok) throw new Error('Training request failed');
+            const metrics = await resp.json();
+            alert(`FP classifier updated.\nSamples: ${metrics.samples_total} | Accuracy: ${(metrics.accuracy * 100).toFixed(1)}% | F1: ${metrics.f1_score}`);
+            loadAnalyticsDashboard();
+        } catch (e) {
+            alert(`Training failed: ${e.message}`);
+        }
+    });
+}
+
+if (btnCaptureSnapshot) {
+    btnCaptureSnapshot.addEventListener('click', async () => {
+        const label = prompt('Optional release/scan label for snapshot:', 'release-check');
+        try {
+            const resp = await fetch('/api/analytics/posture-drift/snapshot', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ label: label || undefined })
+            });
+            if (!resp.ok) throw new Error('Snapshot capture failed');
+            const snap = await resp.json();
+            alert(`Captured snapshot ${snap.snapshot_id} (findings: ${snap.total_findings}, mean risk: ${snap.mean_composite_risk})`);
+            loadAnalyticsDashboard();
+        } catch (e) {
+            alert(`Snapshot failed: ${e.message}`);
+        }
+    });
+}
+
+async function loadAnalyticsDashboard() {
+    if (!analyticsDriftSummary || !analyticsFpContainer) return;
+    analyticsFpContainer.innerHTML = '<p style="color: var(--text-muted); font-size: 12px;">Computing posture drift and FP scores...</p>';
+
+    try {
+        const [statusResp, driftResp, predResp] = await Promise.all([
+            fetch('/api/analytics/fp-classifier/status'),
+            fetch('/api/analytics/posture-drift'),
+            fetch('/api/analytics/fp-classifier/predict', { method: 'POST' })
+        ]);
+        if (!statusResp.ok || !driftResp.ok || !predResp.ok) {
+            throw new Error('Failed to load analytics telemetry');
+        }
+        const status = await statusResp.json();
+        const drift = await driftResp.json();
+        const predData = await predResp.json();
+
+        if (analyticsModelBadge) {
+            const modeTag = status.used_cold_start_prior ? 'Cold-start prior' : `Trained (${status.metrics.samples_total} samples)`;
+            analyticsModelBadge.textContent = `Model: ${status.model_version} | Mode: ${modeTag}`;
+        }
+
+        const mttrText = drift.mttr && drift.mttr.overall_mttr_hours !== null
+            ? `${drift.mttr.overall_mttr_hours}h`
+            : 'N/A';
+
+        analyticsDriftSummary.innerHTML = `
+            <div style="background: var(--surface-card); border: 1px solid var(--hairline); border-radius: var(--radius-card); padding: 10px;">
+                <div style="font-size: 11px; color: var(--text-muted);">Posture direction</div>
+                <div style="font-family: var(--font-mono); font-size: 15px; font-weight: 600; margin-top: 4px;">${escapeHtml(drift.drift_direction)}</div>
+                <div style="font-size: 11px; color: var(--text-secondary); margin-top: 2px;">Net delta: ${drift.net_finding_delta >= 0 ? '+' : ''}${drift.net_finding_delta}</div>
+            </div>
+            <div style="background: var(--surface-card); border: 1px solid var(--hairline); border-radius: var(--radius-card); padding: 10px;">
+                <div style="font-size: 11px; color: var(--text-muted);">Mean risk delta</div>
+                <div style="font-family: var(--font-mono); font-size: 15px; font-weight: 600; margin-top: 4px;">${drift.mean_risk_delta >= 0 ? '+' : ''}${drift.mean_risk_delta}</div>
+                <div style="font-size: 11px; color: var(--text-secondary); margin-top: 2px;">Resolved: ${drift.resolved_ids.length} | New: ${drift.newly_introduced_ids.length}</div>
+            </div>
+            <div style="background: var(--surface-card); border: 1px solid var(--hairline); border-radius: var(--radius-card); padding: 10px;">
+                <div style="font-size: 11px; color: var(--text-muted);">Overall MTTR</div>
+                <div style="font-family: var(--font-mono); font-size: 15px; font-weight: 600; margin-top: 4px;">${escapeHtml(mttrText)}</div>
+                <div style="font-size: 11px; color: var(--text-secondary); margin-top: 2px;">Approved/Dispatched: ${drift.mttr ? drift.mttr.resolved_or_dispatched_count : 0}</div>
+            </div>
+            <div style="background: var(--surface-card); border: 1px solid var(--hairline); border-radius: var(--radius-card); padding: 10px;">
+                <div style="font-size: 11px; color: var(--text-muted);">Noise suppression</div>
+                <div style="font-family: var(--font-mono); font-size: 15px; font-weight: 600; margin-top: 4px;">${drift.noise_suppression_rate}%</div>
+                <div style="font-size: 11px; color: var(--text-secondary); margin-top: 2px;">Saved: ~${drift.estimated_analyst_hours_saved} hrs</div>
+            </div>
+        `;
+
+        const preds = predData.predictions || [];
+        if (preds.length === 0) {
+            analyticsFpContainer.innerHTML = '<p style="color: var(--text-muted); font-size: 12px;">No findings to score.</p>';
+            return;
+        }
+
+        analyticsFpContainer.innerHTML = '';
+        const summaryNote = document.createElement('p');
+        summaryNote.style.cssText = 'font-size: 11.5px; color: var(--text-secondary); margin: 0 0 6px 0;';
+        summaryNote.textContent = drift.executive_summary || '';
+        analyticsFpContainer.appendChild(summaryNote);
+
+        preds.forEach(p => {
+            const row = document.createElement('div');
+            row.style.cssText = 'background: var(--surface-card); border: 1px solid var(--hairline); border-radius: var(--radius-card); padding: 10px 12px; display: flex; justify-content: space-between; align-items: center; gap: 12px;';
+            const pct = (p.false_positive_probability * 100).toFixed(1);
+            const reasonStr = (p.top_reasons || [])
+                .slice(0, 3)
+                .map(r => `${r.feature_name} (${r.contribution >= 0 ? '+' : ''}${r.contribution})`)
+                .join(', ');
+            row.innerHTML = `
+                <div style="display: flex; flex-direction: column; gap: 3px; min-width: 0;">
+                    <div style="display: flex; align-items: center; gap: 8px;">
+                        <span style="font-family: var(--font-mono); font-size: 11px; font-weight: 600; color: var(--accent);">${escapeHtml(p.finding_id)}</span>
+                        <span style="font-size: 11.5px; font-weight: 500; color: var(--text-primary);">${escapeHtml(p.predicted_label)}</span>
+                        <span style="font-size: 11px; color: var(--text-muted);">(${escapeHtml(p.recommendation)})</span>
+                    </div>
+                    <div style="font-size: 11px; color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">Drivers: ${escapeHtml(reasonStr || 'Domain baseline')}</div>
+                </div>
+                <div style="font-family: var(--font-mono); font-size: 12px; font-weight: 600; white-space: nowrap;">FP ${escapeHtml(pct)}%</div>
+            `;
+            analyticsFpContainer.appendChild(row);
+        });
+    } catch (e) {
+        analyticsFpContainer.innerHTML = `<p style="color: var(--status-critical-text); font-size: 12px;">Error: ${escapeHtml(e.message)}</p>`;
+    }
+}
+
 
 

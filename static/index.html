@@ -81,6 +81,12 @@
                     </span>
                     Sign-off & dispatch
                 </button>
+                <button class="btn btn-secondary btn-xs" id="btn-open-analytics" title="Supervised False-Positive Classifier & Posture Drift Analytics">
+                    <span class="icon">
+                        <svg viewBox="0 0 24 24"><line x1="18" y1="20" x2="18" y2="10"></line><line x1="12" y1="20" x2="12" y2="4"></line><line x1="6" y1="20" x2="6" y2="14"></line></svg>
+                    </span>
+                    Analytics & drift
+                </button>
                 <button class="btn btn-secondary btn-xs" id="btn-export-menu">
                     <span class="icon">
                         <svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
@@ -1091,6 +1097,37 @@
                     </div>
                     <div id="signoff-items-container" style="display: flex; flex-direction: column; gap: 12px;">
                         <p style="color: var(--text-muted); font-size: 12px;">Loading signoff records...</p>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- MODAL: MILESTONE 6 ANALYTICS & POSTURE DRIFT -->
+        <div class="modal-backdrop" id="analytics-modal" style="display: none;" role="dialog" aria-modal="true" aria-labelledby="analytics-modal-title">
+            <div class="modal-dialog modal-lg" style="max-width: 1040px;">
+                <div class="modal-header-bar">
+                    <span class="modal-header-title" id="analytics-modal-title">
+                        <span class="icon icon-sm" style="color: var(--color-brand); margin-right: 6px;">
+                            <svg viewBox="0 0 24 24"><line x1="18" y1="20" x2="18" y2="10"></line><line x1="12" y1="20" x2="12" y2="4"></line><line x1="6" y1="20" x2="6" y2="14"></line></svg>
+                        </span>
+                        Supervised FP Classifier & Posture Drift Analytics
+                    </span>
+                    <button class="modal-close-btn" id="btn-close-analytics" aria-label="Close modal">
+                        <svg viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+                    </button>
+                </div>
+                <div class="modal-body-content" style="max-height: 580px; overflow-y: auto; display: flex; flex-direction: column; gap: 14px;">
+                    <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--border-color); padding-bottom: 10px;">
+                        <span id="analytics-model-badge" style="font-family: var(--font-mono); font-size: 11px; color: var(--text-secondary);">Model: loading...</span>
+                        <div style="display: flex; gap: 8px;">
+                            <button class="btn btn-secondary btn-xs" id="btn-train-fp">Train FP model</button>
+                            <button class="btn btn-secondary btn-xs" id="btn-capture-snapshot">Capture snapshot</button>
+                            <button class="btn btn-secondary btn-xs" id="btn-refresh-analytics">Refresh</button>
+                        </div>
+                    </div>
+                    <div id="analytics-drift-summary" style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px;"></div>
+                    <div id="analytics-fp-container" style="display: flex; flex-direction: column; gap: 8px;">
+                        <p style="color: var(--text-muted); font-size: 12px;">Loading predictions...</p>
                     </div>
                 </div>
             </div>
