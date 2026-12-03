@@ -5,6 +5,8 @@ from __future__ import annotations
 import logging
 import os
 import smtplib
+import time
+import uuid
 from dataclasses import dataclass
 from email.message import EmailMessage
 from typing import Optional
@@ -114,30 +116,78 @@ def _send_via_smtp(recipient: str, subject: str, text_body: str, html_body: str)
             server.send_message(msg)
 
 
-def _send_via_resend(recipient: str, subject: str, text_body: str, html_body: str) -> None:
-    """Deliver email via Resend REST API."""
+def _parse_retry_after(resp: httpx.Response, default_wait: float) -> float:
+    """Parse numeric Retry-After header when present, bounded cleanly."""
+    raw = resp.headers.get("Retry-After") or resp.headers.get("retry-after")
+    if raw:
+        try:
+            return max(0.1, min(10.0, float(raw.strip())))
+        except ValueError:
+            pass
+    return default_wait
+
+
+def _send_via_resend(
+    recipient: str,
+    subject: str,
+    text_body: str,
+    html_body: str,
+    idempotency_key: Optional[str] = None,
+    max_attempts: int = 3,
+) -> Optional[str]:
+    """Deliver email via Resend REST API with Idempotency-Key and backoff on 429/5xx/network errors."""
     api_key = os.getenv("RESEND_API_KEY", "").strip()
     sender = os.getenv("AUTH_EMAIL_FROM", "").strip() or "CyberTriage <onboarding@resend.dev>"
     if not api_key:
         raise EmailDeliveryError("RESEND_API_KEY is required for Resend delivery.")
 
-    with httpx.Client(timeout=15.0) as client:
-        resp = client.post(
-            "https://api.resend.com/emails",
-            headers={
-                "Authorization": f"Bearer {api_key}",
-                "Content-Type": "application/json",
-            },
-            json={
-                "from": sender,
-                "to": [recipient],
-                "subject": subject,
-                "text": text_body,
-                "html": html_body,
-            },
-        )
-    if resp.status_code >= 400:
-        raise EmailDeliveryError(f"Resend API failed ({resp.status_code}): {resp.text[:250]}")
+    idem_key = (idempotency_key or f"cybertriage-otp/{uuid.uuid4()}")[:256]
+    headers = {
+        "Authorization": f"Bearer {api_key}",
+        "Content-Type": "application/json",
+        "Idempotency-Key": idem_key,
+    }
+    payload = {
+        "from": sender,
+        "to": [recipient],
+        "subject": subject,
+        "text": text_body,
+        "html": html_body,
+    }
+
+    last_error: Optional[Exception] = None
+    for attempt in range(max_attempts):
+        try:
+            with httpx.Client(timeout=15.0) as client:
+                resp = client.post("https://api.resend.com/emails", headers=headers, json=payload)
+        except httpx.HTTPError as exc:
+            last_error = exc
+            if attempt + 1 < max_attempts:
+                time.sleep(0.5 * (2 ** attempt))
+                continue
+            raise EmailDeliveryError(f"Resend network error: {type(exc).__name__}") from exc
+
+        if resp.status_code < 400:
+            try:
+                email_id = resp.json().get("id")
+            except Exception:
+                email_id = None
+            return str(email_id) if email_id else None
+
+        should_retry = resp.status_code == 429 or resp.status_code >= 500
+        if should_retry and attempt + 1 < max_attempts:
+            wait_s = _parse_retry_after(resp, 0.5 * (2 ** attempt))
+            time.sleep(wait_s)
+            continue
+
+        err_msg = resp.text[:220]
+        try:
+            err_msg = str(resp.json().get("message") or err_msg)[:220]
+        except Exception:
+            pass
+        raise EmailDeliveryError(f"Resend ({resp.status_code}): {err_msg}")
+
+    raise EmailDeliveryError(f"Resend failed after {max_attempts} attempts: {last_error}")
 
 
 def _send_via_sendgrid(recipient: str, subject: str, text_body: str, html_body: str) -> None:
@@ -201,30 +251,33 @@ def send_otp_email(recipient: str, otp_code: str, ttl_seconds: int = 300) -> Del
     } and os.getenv("ENV", "development").strip().lower() != "production"
 
     try:
+        email_id: Optional[str] = None
         if provider == "smtp":
             _send_via_smtp(recipient, subject, text_body, html_body)
         elif provider == "resend":
-            _send_via_resend(recipient, subject, text_body, html_body)
+            email_id = _send_via_resend(recipient, subject, text_body, html_body)
         elif provider == "sendgrid":
             _send_via_sendgrid(recipient, subject, text_body, html_body)
         else:
             raise EmailDeliveryError(f"Unsupported email provider: {provider}")
 
-        logger.info(f"Sent email OTP challenge to {recipient} via {provider}.")
+        id_suffix = f" (id={email_id})" if email_id else ""
+        logger.info(f"Sent email OTP challenge to {recipient} via {provider}{id_suffix}.")
         return DeliveryResult(
             provider=provider,
             recipient=recipient,
             delivered=True,
             fallback_used=False,
-            detail=f"Sent via {provider}",
+            detail=f"Sent via {provider}{id_suffix}",
         )
     except Exception as exc:
         if allow_console_fallback:
             logger.error(f"Email OTP delivery via {provider} failed ({exc}); falling back to console.")
+            reason_text = str(exc)[:140] if isinstance(exc, EmailDeliveryError) else f"{provider} failed: {type(exc).__name__}"
             return _emit_to_console(
                 recipient,
                 otp_code,
                 ttl_minutes,
-                reason=f"{provider} failed: {type(exc).__name__}",
+                reason=reason_text,
             )
         raise EmailDeliveryError(f"Failed to send verification email via {provider}: {exc}") from exc

@@ -241,3 +241,62 @@ def test_gmail_smtp_strips_app_password_spaces(monkeypatch) -> None:
     assert recorded["host"] == "smtp.gmail.com"
     assert recorded["password"] == "abcdefghijklmnop"
     assert recorded["tls"] is True
+
+
+def test_resend_uses_idempotency_key_and_retries_only_transient_errors(monkeypatch) -> None:
+    """Verify Resend sends Idempotency-Key, retries 429/500 with backoff, and stops on 403."""
+    monkeypatch.setenv("AUTH_EMAIL_PROVIDER", "resend")
+    monkeypatch.setenv("RESEND_API_KEY", "re_test_key")
+    monkeypatch.setenv("AUTH_EMAIL_CONSOLE_FALLBACK", "false")
+    monkeypatch.setattr(email_delivery.time, "sleep", lambda _s: None)
+
+    calls = []
+
+    class FakeResp:
+        def __init__(self, status_code, body, headers=None):
+            self.status_code = status_code
+            self._body = body
+            self.headers = headers or {}
+            self.text = str(body)
+
+        def json(self):
+            return self._body
+
+    responses = [
+        FakeResp(429, {"message": "Rate limited"}, {"Retry-After": "1"}),
+        FakeResp(500, {"message": "Server error"}),
+        FakeResp(200, {"id": "email_12345"}),
+    ]
+
+    class FakeClient:
+        def __init__(self, timeout=15.0):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def post(self, url, headers=None, json=None):
+            calls.append((url, headers, json))
+            return responses.pop(0)
+
+    monkeypatch.setattr(email_delivery.httpx, "Client", FakeClient)
+    res = email_delivery.send_otp_email("delivered@resend.dev", "112233", ttl_seconds=300)
+    assert res.provider == "resend"
+    assert res.delivered is True
+    assert "email_12345" in res.detail
+    assert len(calls) == 3
+    idem_keys = {c[1]["Idempotency-Key"] for c in calls}
+    assert len(idem_keys) == 1
+
+    # Non-retryable 403 must fail on first attempt
+    calls.clear()
+    responses.extend([FakeResp(403, {"message": "Domain unverified"})])
+    try:
+        email_delivery.send_otp_email("other@example.com", "112233", ttl_seconds=300)
+        assert False, "Expected EmailDeliveryError on 403"
+    except email_delivery.EmailDeliveryError as exc:
+        assert "403" in str(exc)
+    assert len(calls) == 1
