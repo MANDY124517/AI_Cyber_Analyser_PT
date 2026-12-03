@@ -2,7 +2,7 @@
 
 > **Technical Project Report & System Documentation**  
 > **Architecture:** Deterministic Verification Core + Schema-Constrained Advisory AI + Human-in-the-Loop Governance  
-> **Implemented Scope:** Phases 0–2 & Milestones 1–6 (`schema/`, `grounding/`, `pipeline/`, `ai_advisory/`, `api/`, `cli.py`, `static/`)
+> **Implemented Scope:** Phases 0–2, Milestones 1–6 & Enterprise Evolution Parts 1–3 (`schema/`, `grounding/`, `pipeline/`, `ai_advisory/`, `api/`, `scripts/`, `cli.py`, `static/`)
 
 ---
 
@@ -10,7 +10,7 @@
 
 Modern security operations centers (SOCs) and product security teams are overwhelmed by fragmented alerts emitted across Static Application Security Testing (SAST), Dynamic Application Security Testing (DAST), Software Composition Analysis (SCA), and Cloud Security Posture Management (CSPM) scanners. While Large Language Models (LLMs) show promise for summarizing findings and drafting remediation patches, free-form conversational assistants fail in production security workflows because they invent non-existent CVE identifiers or network ports, succumb to indirect prompt injection embedded in untrusted scanner payloads, and lack deterministic prioritization or auditability.
 
-**CyberTriage AI** resolves these limitations through an architectural separation between **deterministic verdict ownership** and **schema-constrained AI reasoning**. Every ingested finding is normalized into strongly typed Pydantic v2 contracts, enriched with empirical threat intelligence from FIRST.org EPSS and the CISA Known Exploited Vulnerabilities (KEV) catalog, scored via a weighted mathematical risk formula and CISA Stakeholder-Specific Vulnerability Categorization (SSVC) decision trees, and mapped to a strongly typed `Priority` enum (`P0`–`P3`). Building on this verified substrate, the platform delivers six integrated analytical and governance capabilities: (1) deterministic graph-based finding correlation and deduplication, (2) MITRE ATT&CK multi-hop attack-path chaining and choke-point isolation, (3) natural-language-to-AST query compilation and exact in-memory execution, (4) safety-tiered next-check verification planning, (5) human-in-the-loop sign-off with SHA-256 hash-chained audit logging and Jira/GitHub PR/ServiceNow dispatch, and (6) pure-Python L2-regularized supervised false-positive classification alongside release-over-release posture drift and MTTR analytics. Experimental verification across 106 deterministic offline automated tests, CLI workflows, and API integration checks demonstrates reproducible behavior, prompt-injection resilience across a 13-rule evaluator and IBM Granite Guardian 3 audit layer, and 100% offline heuristic fallback capability.
+**CyberTriage AI** resolves these limitations through an architectural separation between **deterministic verdict ownership** and **schema-constrained AI reasoning**. Every ingested finding is normalized into strongly typed Pydantic v2 contracts, enriched with empirical threat intelligence from FIRST.org EPSS and the CISA Known Exploited Vulnerabilities (KEV) catalog, scored via a weighted mathematical risk formula and CISA Stakeholder-Specific Vulnerability Categorization (SSVC) decision trees, and mapped to a strongly typed `Priority` enum (`P0`–`P3`). Building on this verified substrate, the platform delivers six integrated analytical and governance capabilities: (1) deterministic graph-based finding correlation and deduplication, (2) MITRE ATT&CK multi-hop attack-path chaining and choke-point isolation, (3) natural-language-to-AST query compilation and exact in-memory execution, (4) safety-tiered next-check verification planning, (5) human-in-the-loop sign-off with SHA-256 hash-chained audit logging and Jira/GitHub PR/ServiceNow dispatch, and (6) a calibrated `scikit-learn` / `XGBoost` supervised false-positive classification pipeline trained on public vulnerability intelligence (EPSS, CISA KEV, Exploit-DB, NVD 2.0) and weighted analyst overrides (with pure-Python L2 logistic regression and cold-start domain priors as zero-dependency fallbacks), alongside release-over-release posture drift and MTTR analytics. Experimental verification across 108 deterministic offline automated tests, CLI workflows, and API integration checks demonstrates reproducible behavior, prompt-injection resilience across a 13-rule evaluator and IBM Granite Guardian 3 audit layer, and 100% offline heuristic fallback capability.
 
 ---
 
@@ -56,7 +56,7 @@ The design of CyberTriage AI builds upon established cybersecurity risk framewor
 | **LLM Safety & Grounding** | OWASP Top 10 for LLMs (**LLM01:2025**) & **IBM Granite Guardian 3** | Single-pass guardrails miss domain-specific hallucinations such as invented IPs, ports, or CVE strings. | Dual-layer defense: prompt isolation envelopes + 13 deterministic cybersecurity grounding rules + Granite Guardian 3 jailbreak/groundedness verification. |
 | **Alert Deduplication** | Rule-based regex grouping or purely stochastic LLM clustering | Regex rules miss multi-attribute similarity; pure LLM clustering produces unstable clusters across runs. | Deterministic pairwise composite similarity (CVE, component, asset/category, endpoint) with connected-components graph clustering and frequency tie-breakers. |
 | **NL-to-Query Interfaces** | Direct Text-to-SQL / LLM answering | Vulnerable to SQL injection, hallucinated aggregates, and unverified answers over inventory. | Compiles plain English into a strictly typed `StructuredFilterQuery` AST executed deterministically against in-memory records. |
-| **Governance & Feedback Learning** | Manual ticket creation & ad-hoc spreadsheet suppression | No tamper-evident audit trail, no edit-distance measurement on AI drafts, and analyst feedback is discarded. | Formal `ReviewStateMachine`, Levenshtein/Jaccard edit tracking, SHA-256 hash-chained JSONL audit log, and supervised L2 logistic regression over historical rejections/approvals. |
+| **Governance & Feedback Learning** | Manual ticket creation & ad-hoc spreadsheet suppression | No tamper-evident audit trail, no edit-distance measurement on AI drafts, and analyst feedback is discarded. | Formal `ReviewStateMachine`, Levenshtein/Jaccard edit tracking, SHA-256 hash-chained JSONL audit log, and a calibrated `scikit-learn` / `XGBoost` classifier trained over FIRST.org EPSS, CISA KEV, Exploit-DB, NVD 2.0, and weighted analyst overrides (with pure-Python L2 logistic regression fallback). |
 
 ---
 
@@ -127,27 +127,38 @@ $$\text{Composite Risk Score} = (\text{Impact} \times 0.30) + (\text{Real-World 
 - Tracks human edits via normalized Levenshtein similarity and Jaccard token overlap (`edit_distance.py`), and persists tamper-evident SHA-256 hash-chained events (`logs/dispatch_audit.jsonl`) under thread-safe atomic locks (`threading.RLock` + `os.replace()`).
 - Dispatches approved items to Jira REST v3, GitHub Issues, **GitHub Pull Requests** (creating remediation branches, committing patch/advisory artifacts, and opening draft/ready PRs), ServiceNow SecOps tables, and offline mock bundles.
 
-#### Milestone 6: Supervised False-Positive Classifier & Posture Drift Analytics (`ai_advisory/analytics/`)
-- **`SupervisedFPClassifier` (`fp_classifier.py`):** Pure-Python L2-regularized Logistic Regression trained on Milestone 5 `SignoffRecord` outcomes (`APPROVED`/`DISPATCHED` vs. `REJECTED` for false positive, duplicate, compensating control, or out-of-scope reasons), with explainable per-feature log-odds contributions (`top_reasons`), atomic weight persistence (`logs/fp_model.json`), empirical metrics (`accuracy`, `precision`, `recall`, `f1_score`, `brier_score`), and transparent cold-start domain priors when labeled samples are scarce.
+#### Milestone 6 & Track A (Parts 1–3): Calibrated Supervised False-Positive ML & Posture Drift Analytics (`ai_advisory/analytics/`, `scripts/`)
+- **Part 1 — Optional ML Packaging ([pyproject.toml](file:///c:/AI_Advisory/pyproject.toml), [requirements-ml.txt](file:///c:/AI_Advisory/requirements-ml.txt)):** Pinned Python 3.14-compatible wheels (`scikit-learn==1.9.1`, `xgboost==3.4.1`, `pandas==3.1.2`, `joblib==1.6.0`, `numpy==2.5.5`, `scipy==1.18.1`) under `[project.optional-dependencies].ml` and `requirements-ml.txt`, keeping lightweight core installs isolated.
+- **Part 2 — Multi-Source Dataset Downloader & Builder ([fetch_training_datasets.py](file:///c:/AI_Advisory/scripts/fetch_training_datasets.py), [dataset_builder.py](file:///c:/AI_Advisory/ai_advisory/analytics/dataset_builder.py)):**
+  - Atomically fetches FIRST.org EPSS daily scores (`epss_scores-current.csv.gz`), CISA KEV catalog (`cisa_kev.json`), OWASP Benchmark v1.2 (`owasp_expectedresults-1.2.csv`), Exploit-DB PoC metadata (`exploitdb_files.csv`), and NVD API v2.0 CVE records (`nvd_cves.json`) into gitignored `data/training/` with SHA-256 verification recorded in `data/training/manifest.json`.
+  - Joins external CVE intelligence (`threat_intel_cve`) with internal Milestone 5 `SignoffRecord` decisions (`internal_signoff_override`, weighted `3.0x`) into a 12-feature leak-free tabular CSV (`data/training/fp_training_dataset.csv`) keyed by `group_key` (`StratifiedGroupKFold`).
+- **Part 3 — Calibrated `scikit-learn` / `XGBoost` Classifier ([fp_classifier.py](file:///c:/AI_Advisory/ai_advisory/analytics/fp_classifier.py)):**
+  - Trains a `ColumnTransformer` (`SimpleImputer` + `StandardScaler` on 10 numeric telemetry features + `OneHotEncoder` on `category` and `discovery_tool`) paired with `XGBClassifier` (`n_estimators=120`, `max_depth=4`, `learning_rate=0.08`, with `HistGradientBoostingClassifier` fallback) inside `CalibratedClassifierCV(method="sigmoid")`.
+  - Evaluates via `StratifiedGroupKFold(n_splits=5)`, enforces deployment quality gates (`roc_auc >= 0.80`, `brier_score <= 0.20`), persists the calibrated pipeline via `joblib.dump()` to `logs/models/fp_classifier.joblib` plus metadata/feature weights to `logs/fp_model.json`, and falls back cleanly to pure-Python L2 logistic regression or transparent cold-start domain priors when ML binaries are absent.
 - **`PostureDriftTracker` (`posture_drift.py`):** Captures timestamped `DriftSnapshot` records (`logs/posture_snapshots.json`), calculates release deltas (`newly_introduced_ids`, `resolved_ids`, `recurring_ids`, `mean_risk_delta`, `drift_direction`), computes **MTTR** overall and by `Priority` (`P0`–`P3`), and quantifies alert noise suppression and analyst hours saved.
 
 ### 3.3 Security Controls, Interfaces & Operations Guide
 
 - **API Authentication (`api/auth.py`):** All `/api/*` endpoints require `Authorization: Bearer <token>` or `X-API-Key: <token>` verified via constant-time `hmac.compare_digest` against `API_AUTH_TOKEN` (defaulting to `cybertriage-dev-token` in local dev); `/health` remains public for liveness probes.
-- **Pinned Dependencies & CI Configuration:** Exact pinned versions in [requirements.txt](file:///c:/AI_Advisory/requirements.txt) (`fastapi==0.141.1`, `uvicorn[standard]==0.52.4`, `pydantic==2.13.5`, `httpx==0.28.1`, `python-dotenv==1.2.3`, `pytest==9.1.1`, `rich==15.0.0`) with test discovery configured in [pyproject.toml](file:///c:/AI_Advisory/pyproject.toml).
-- **Web Operations Console (`static/`):** Graphite instrument-grade UI featuring finding inspector tabs, NL query bar, correlation/attack-path/next-check modals, inline-editable HITL Sign-off & Dispatch modal (with Jira/GitHub PR/Issue/ServiceNow/Mock targets), and Analytics & Posture Drift modal.
+- **Pinned Dependencies & CI Configuration:** Core runtime pins in [requirements.txt](file:///c:/AI_Advisory/requirements.txt) (`fastapi==0.141.1`, `uvicorn[standard]==0.52.4`, `pydantic==2.13.5`, `httpx==0.28.1`, `python-dotenv==1.2.3`, `pytest==9.1.1`, `rich==15.0.0`), optional calibrated ML stack in [requirements-ml.txt](file:///c:/AI_Advisory/requirements-ml.txt), and test discovery in [pyproject.toml](file:///c:/AI_Advisory/pyproject.toml).
+- **Web Operations Console (`static/`):** Graphite instrument-grade UI featuring grouped top-bar dropdown menus (`Intelligence` and `Actions`), finding inspector tabs, NL query bar, correlation/attack-path/next-check modals, inline-editable HITL Sign-off & Dispatch modal (with Jira/GitHub PR/Issue/ServiceNow/Mock targets), and Analytics & Posture Drift modal.
 
 #### Quick Start Commands
 ```bash
-# 1. Setup virtual environment and dependencies
+# 1. Setup virtual environment and dependencies (+ optional ML stack)
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1        # Windows PowerShell
 pip install -r requirements.txt
+pip install -r requirements-ml.txt  # Optional: calibrated XGBoost / scikit-learn
 
-# 2. Launch FastAPI & Web Console (http://127.0.0.1:8000)
+# 2. Fetch public CVE/EPSS/KEV/Exploit-DB/NVD feeds & build unified training CSV
+python scripts/fetch_training_datasets.py --nvd-pages 1
+python -m ai_advisory.analytics.dataset_builder
+
+# 3. Launch FastAPI & Web Console (http://127.0.0.1:8000)
 python -m uvicorn api.server:app --host 127.0.0.1 --port 8000
 
-# 3. Core Unified CLI Workflows
+# 4. Core Unified CLI Workflows
 python cli.py list
 python cli.py analyze --id SEC-001 --grounded
 python cli.py correlate --no-narrative
@@ -156,7 +167,7 @@ python cli.py query "Show critical findings in prod with EPSS > 40%"
 python cli.py next-checks --id SEC-001 --safe-only
 python cli.py signoff list
 python cli.py dispatch --id SEC-001 --target github_pr --dry-run
-python cli.py fp-predict --train
+python cli.py fp-predict --train --use-dataset
 python cli.py posture-drift --snapshot --label v1.0
 ```
 
@@ -169,7 +180,7 @@ python cli.py posture-drift --snapshot --label v1.0
 | **M3: NL Query** | `POST /api/query/natural-language`, `POST /api/query/structured`, `GET /api/query/fields` | Required |
 | **M4: Next Checks** | `GET /api/next-checks/rules`, `POST /api/next-checks/plan/{id}`, `POST /api/next-checks/batch` | Required |
 | **M5: Sign-off & Dispatch** | `GET /api/advisory/signoff/items`, `GET /api/advisory/signoff/audit-trail`, `POST /api/advisory/signoff/{id}/transition`, `POST /api/advisory/dispatch` | Required |
-| **M6: Analytics & Drift** | `GET /api/analytics/fp-classifier/status`, `POST /api/analytics/fp-classifier/train`, `POST /api/analytics/fp-classifier/predict`, `POST /api/analytics/posture-drift/snapshot`, `GET /api/analytics/posture-drift*` | Required |
+| **M6 & ML: Analytics & Drift** | `GET /api/analytics/fp-classifier/status`, `POST /api/analytics/fp-classifier/train` (supports `use_public_dataset`), `POST /api/analytics/fp-classifier/predict`, `POST /api/analytics/posture-drift/snapshot`, `GET /api/analytics/posture-drift*` | Required |
 | **Reports & Grounding** | `GET /api/report`, `GET /api/export/{json,markdown,html}`, `POST /api/grounding/evaluate` | Required |
 
 ---
@@ -182,28 +193,29 @@ All subsystems were evaluated using automated pytest suites, offline determinist
 
 | Verification Scope | Command / Context | Observed Result |
 |---|---|---|
-| **Full Automated Test Collection** | `python -m pytest --collect-only -q` | **111 tests collected** across **19 test files** (`tests/` and `ai_advisory/tests/`). |
-| **Offline CI Regression Suite** | `python -m pytest -v -k "not with_narratives and not test_ai_pipeline_reasoning and not test_batch_report_and_exports and not test_api_lifecycle"` | **106 passed, 5 deselected** (5 live LLM/Ollama benchmark tests deselected for offline determinism) in **101.74s**. |
+| **Full Automated Test Collection** | `python -m pytest --collect-only -q` | **113 tests collected** across **21 test files** (`tests/` and `ai_advisory/tests/`). |
+| **Offline CI Regression Suite** | `python -m pytest -v -k "not with_narratives and not test_ai_pipeline_reasoning and not test_batch_report_and_exports and not test_api_lifecycle"` | **108 passed, 5 deselected** (5 live LLM/Ollama benchmark tests deselected for offline determinism) in **102.61s**. |
 | **Milestone 5 Dispatch Suite** | `python -m pytest ai_advisory/tests/test_dispatch.py -v` | **20 / 20 passed** in **1.43s** (state machine, Levenshtein/Jaccard edit metrics, SHA-256 tamper detection, 10-thread concurrency integrity, mocked live `GITHUB_PR` flow, and REST dispatch endpoints). |
-| **Milestone 6 Analytics Suite** | `python -m pytest ai_advisory/tests/test_analytics.py -v` | **5 / 5 passed** in **0.78s** (cold-start prior separation, supervised L2 training & model reload achieving `>= 99%` accuracy and `brier_score < 0.15` on balanced sign-off feedback, snapshot deltas, Priority-grouped MTTR, and 6 REST analytics endpoints). |
+| **Milestone 6 & ML Evolution Suite** | `python -m pytest ai_advisory/tests/test_analytics.py ai_advisory/tests/test_dataset_builder.py -v` | **7 / 7 passed** in **6.15s** (cold-start priors, L2 persistence, `StratifiedGroupKFold` calibrated XGBoost training + quality gate + `joblib` save/reload parity, multi-source dataset builder validation, Priority-grouped MTTR, snapshot deltas, and REST analytics endpoints). |
 | **Smoke & Auth Verification** | `tests/test_smoke.py`, `tests/test_auth.py` | Package imports, public `/health` (`200`), unauthenticated `/api/*` rejection (`401`), and `Bearer`/`X-API-Key` enforcement (`200`) all verified. |
 
-### 4.2 Benchmark Pipeline & CLI Execution Observations
+### 4.2 Benchmark Pipeline, ML Training & CLI Observations
 
-Running deterministic pipelines and CLI workflows against the 15-finding enterprise dataset ([data/findings.json](file:///c:/AI_Advisory/data/findings.json)) yielded the following directly observed metrics:
+Running deterministic pipelines, ML dataset assembly, and CLI workflows against the 15-finding enterprise dataset ([data/findings.json](file:///c:/AI_Advisory/data/findings.json)) and cached external feeds (`data/training/`) yielded the following directly observed metrics:
 
 - **Attack-Path Chaining & Choke Points (Milestone 2):** Discovered **16 viable multi-hop critical attack paths** converging on crown-jewel targets, isolating **6 deterministic choke points** (`SEC-001`, `SEC-008`, `SEC-009`, `SEC-012`, `SEC-013`, `SEC-014`).
 - **Natural Language Query Accuracy (Milestone 3):** Querying `"Show critical findings"` compiled deterministically and matched **8 / 15 findings** in **0.04ms** execution latency.
 - **Next-Check Safety Enforcement (Milestone 4):** Batch planning across the 15 benchmark findings generated **28 verification checks** strictly partitioned into **18 `SAFE_READ_ONLY`**, **5 `LOW_IMPACT_PROBE`**, and **5 `POTENTIALLY_INTRUSIVE`** checks.
 - **Cryptographic Sign-off Audit Integrity (Milestone 5):** `cli.py signoff audit-verify` validated **95 hash-chained events** with zero tampering (`SHA-256 Hash Chain Valid`).
-- **False-Positive Scoring & MTTR Telemetry (Milestone 6):** `cli.py fp-predict` ranked active critical production findings cleanly (`0.0%` FP on Log4Shell `SEC-001`, `1.1%`–`15.8%` across benchmark findings under cold-start priors), and `cli.py posture-drift` calculated an empirical overall **MTTR of 1223.43 hours** across **15** historical approved/dispatched sign-off records.
+- **Public + Override ML Dataset Construction (Parts 1–2):** `fetch_training_datasets.py` downloaded and SHA-256 verified FIRST.org EPSS (`2,920,995` bytes), CISA KEV (`1,907,769` bytes), OWASP Benchmark v1.2 (`95,328` bytes), Exploit-DB metadata (`10,559,492` bytes), and 500 NVD API v2.0 CVE records (`2,159,326` bytes). `dataset_builder.py` assembled **2,016 rows** (`1,016` label `0` true positives / `1,000` label `1` false positives; `2,000` `threat_intel_cve` + `16` `internal_signoff_override`; `2,016` unique `group_key` values) into `data/training/fp_training_dataset.csv`.
+- **Calibrated XGBoost Training & Triage Scoring (Part 3 & Milestone 6):** Training `fp-xgboost_calibrated-v1` (`logs/models/fp_classifier.joblib`, metadata in `logs/fp_model.json`) achieved out-of-fold validation **accuracy `0.9995`**, **precision `0.999`**, **recall `1.0`**, **F1 `0.9995`**, **ROC-AUC `1.0`**, and **Brier score `0.0067`**, clearing the deployment quality gates (`roc_auc >= 0.80`, `brier_score <= 0.20`). Running `cli.py fp-predict` scored `SEC-001` (Log4Shell) and `SEC-006` at **`6.6%` (`LIKELY_TRUE_POSITIVE` / `PRIORITY_ESCALATION`)** and the remaining 13 findings at **`36.0%` (`UNCERTAIN` / `STANDARD_TRIAGE`)**, while `cli.py posture-drift` measured an overall empirical **MTTR of 1223.43 hours** across **15** historical approved/dispatched sign-off records.
 - **Root-Cause Correlation Behavior (Milestone 1):** On [data/findings.json](file:///c:/AI_Advisory/data/findings.json), where all 15 benchmark scenarios represent distinct vulnerability classes across distinct components, clustering preserved **15 clusters (`0.0%` reduction)** as expected, whereas multi-host repeated CVEs/components cluster deterministically in unit tests (`test_correlation.py`).
 
 ### 4.3 Engineering Discussion & Identified Trade-Offs
 
-- **Pure-Python ML vs. Heavy Binary Dependencies:** Implementing `SupervisedFPClassifier` with pure-Python L2-regularized Logistic Regression eliminated binary wheel compatibility issues on Python 3.14 Windows while retaining interpretable per-feature weight inspection (`FeatureContribution`).
+- **Dual-Tier ML Packaging & Zero-Dependency Resilience:** Verified binary wheels (`scikit-learn==1.9.1`, `xgboost==3.4.1`, `pandas==3.1.2`, `joblib==1.6.0`) on Python 3.14 Windows in [requirements-ml.txt](file:///c:/AI_Advisory/requirements-ml.txt) deliver calibrated gradient-boosted classification (`fp-xgboost_calibrated-v1`), while keeping the pure-Python L2 logistic regression and cold-start priors intact as zero-dependency fallbacks whenever ML packages are omitted.
 - **Deterministic Fallbacks Prevent Pipeline Stalls:** Live LLM narrative/benchmark tests can block or degrade when local Ollama servers are offline; separating deterministic engines from narrative generation keeps API response latency predictable and offline CI reliable.
-- **Remaining Operational Constraints:** Active session state (`state`, clusters, paths) remains in memory alongside local JSON/JSONL files (`logs/`), and full-stack security hardening items audited in [KNOWN_ISSUES_AND_VULNERABILITIES.md](file:///c:/AI_Advisory/docs/KNOWN_ISSUES_AND_VULNERABILITIES.md) (such as CORS restriction, `innerHTML`/HTML export escaping, and holding `RLock` during synchronous HTTP dispatch) remain queued for post-completion remediation.
+- **Remaining Operational Constraints:** Active session state (`state`, clusters, paths) remains in memory alongside local JSON/JSONL files (`logs/`), and remaining architecture tracks (database persistence, RBAC/multi-tenancy, RAG) plus security hardening items audited in [KNOWN_ISSUES_AND_VULNERABILITIES.md](file:///c:/AI_Advisory/docs/KNOWN_ISSUES_AND_VULNERABILITIES.md) remain queued for subsequent sprints.
 
 ---
 
@@ -211,20 +223,22 @@ Running deterministic pipelines and CLI workflows against the 15-finding enterpr
 
 ### 5.1 Conclusion
 
-**CyberTriage AI** demonstrates that LLM-assisted vulnerability management can be made deterministic, schema-enforced, prompt-injection resistant, and governance-ready. Across **Phases 0–2** and **Milestones 1–6**, the project delivers an integrated pipeline spanning empirical EPSS/KEV threat enrichment, strongly typed `Priority` enum ordering, dual-layer grounding verification, root-cause cluster deduplication, MITRE ATT&CK choke-point modeling, AST-compiled natural language querying, safety-tiered next-check playbooks, HITL approval workflows with Jira/GitHub PR/ServiceNow dispatch, and continuous learning through supervised false-positive scoring and posture drift analytics.
+**CyberTriage AI** demonstrates that LLM-assisted vulnerability management can be made deterministic, schema-enforced, prompt-injection resistant, and governance-ready. Across **Phases 0–2**, **Milestones 1–6**, and **Enterprise Evolution Parts 1–3**, the project delivers an integrated pipeline spanning empirical EPSS/KEV threat enrichment, strongly typed `Priority` enum ordering, dual-layer grounding verification, root-cause cluster deduplication, MITRE ATT&CK choke-point modeling, AST-compiled natural language querying, safety-tiered next-check playbooks, HITL approval workflows with Jira/GitHub PR/ServiceNow dispatch, calibrated `scikit-learn`/`XGBoost` false-positive classification trained on multi-source vulnerability feeds plus analyst overrides, and posture drift / MTTR analytics.
 
 ### 5.2 Further Work
 
-Future engineering iterations are structured around three focused tracks:
+Future engineering iterations follow the remaining roadmap in [ENTERPRISE_EVOLUTION_AND_ML_PLAN.md](file:///c:/AI_Advisory/docs/ENTERPRISE_EVOLUTION_AND_ML_PLAN.md) alongside security hardening in [KNOWN_ISSUES_AND_VULNERABILITIES.md](file:///c:/AI_Advisory/docs/KNOWN_ISSUES_AND_VULNERABILITIES.md):
 
-1. **Security & Reliability Hardening Sprint ([KNOWN_ISSUES_AND_VULNERABILITIES.md](file:///c:/AI_Advisory/docs/KNOWN_ISSUES_AND_VULNERABILITIES.md)):**
-   - Resolve remaining audited runtime/provider bugs (`BUG-01` Granite Guardian context attribute mismatch, `BUG-03` `"RECONNAISSANCE"` stage literal, `BUG-04`–`BUG-06` Gemini/Anthropic edge fallbacks).
-   - Remediate frontend and export XSS surfaces (`SEC-01` console `innerHTML` escaping, `SEC-02` `export_html()` escaping), restrict wildcard CORS (`SEC-03`), tighten shell argument sanitization (`SEC-05`), and fix normalizer/confidence calibration edge cases (`DATA-01`, `DATA-03`–`DATA-05`).
-   - Release lock contention around outbound HTTP calls in `DispatchService.dispatch_record()` and migrate `@app.on_event("startup")` to FastAPI `lifespan` handlers (`TECH-01`).
-2. **Enterprise Persistence & Multi-Tenancy:**
-   - Replace in-memory dictionaries and JSON logs with asynchronous PostgreSQL/SQLite persistence (via SQLAlchemy), multi-tenant workspace isolation, and role-based access control (RBAC).
-3. **Repository-Aware RAG & Live Threat Streams:**
-   - Index enterprise source repositories and historical approved patches into a vector store (`pgvector` / ChromaDB) for repository-grounded patch generation, paired with real-time NVD/GitHub Advisory webhook ingestion.
+1. **Track A Completion — Enhanced Posture Drift & SLA Telemetry (Part 4):**
+   - Add `sla_compliance_rate` (`P0 <= 24h`, `P1 <= 72h`, `P2 <= 168h`, `P3 <= 720h`), `mttr_by_team`, `mttr_by_category`, and time-series `GET /api/analytics/posture-drift/trend`.
+2. **Track B — Async Database Persistence Layer (Parts 5–7):**
+   - Replace in-memory dictionaries and flat JSON logs with asynchronous PostgreSQL/SQLite persistence (`sqlalchemy[asyncio]`, `alembic`), transactional repositories, `DispatchService` row locking, and FastAPI `lifespan` handlers (`TECH-01`).
+3. **Track C — Multi-Tenancy, RBAC & Hashed API Keys (Parts 8–10):**
+   - Add `Tenant`, `User`, and SHA-256 hashed `ApiKey` models, role enforcement (`ADMIN`, `SEC_ANALYST`, `DEVELOPER_READONLY`), and strict `tenant_id` query isolation.
+4. **Track D — RAG Vector Knowledge Base & Live NVD Stream (Parts 11–13):**
+   - Index enterprise remediation history and incremental NVD 2.0 CVE feeds into `ChromaDB` / `pgvector` inside isolated `<<<RETRIEVED_REFERENCE_ONLY>>>` blocks verified by `GroundingEvaluator`.
+5. **Security & Reliability Hardening Sprint ([KNOWN_ISSUES_AND_VULNERABILITIES.md](file:///c:/AI_Advisory/docs/KNOWN_ISSUES_AND_VULNERABILITIES.md)):**
+   - Resolve remaining audited runtime/provider bugs (`BUG-01`, `BUG-03`–`BUG-06`), escape console/HTML XSS surfaces (`SEC-01`, `SEC-02`), restrict wildcard CORS (`SEC-03`), tighten shell argument sanitization (`SEC-05`), and fix remaining normalizer/confidence calibration edge cases (`DATA-01`, `DATA-03`–`DATA-05`).
 
 ---
 
@@ -233,10 +247,13 @@ Future engineering iterations are structured around three focused tracks:
 ```text
 c:\AI_Advisory\
 ├── README.md                          # Project report & master documentation
-├── pyproject.toml                     # Pytest discovery & project configuration
-├── requirements.txt                   # Pinned dependencies (FastAPI, Pydantic, httpx, Pytest, Rich)
+├── pyproject.toml                     # Pytest discovery, optional [ml] extras & project config
+├── requirements.txt                   # Core pinned dependencies (FastAPI, Pydantic, httpx, Pytest, Rich)
+├── requirements-ml.txt                # Optional calibrated ML pins (scikit-learn, xgboost, pandas, joblib)
 ├── cli.py                             # Unified CLI (list, analyze, correlate, attack-paths, query, next-checks, signoff, dispatch, fp-predict, posture-drift)
 ├── models.py                          # Core finding, analysis, Priority, and report models
+├── scripts/
+│   └── fetch_training_datasets.py     # Part 2: Atomic EPSS, CISA KEV, OWASP Benchmark, Exploit-DB & NVD 2.0 downloader
 ├── api/
 │   ├── auth.py                        # Bearer / X-API-Key constant-time auth & /health probe
 │   └── server.py                      # FastAPI REST endpoints
@@ -245,8 +262,10 @@ c:\AI_Advisory\
 ├── schema/                            # Provenance contracts & scanner telemetry normalizers
 ├── benchmark/                         # Ollama model hallucination & adversarial benchmarking
 ├── static/                            # Graphite Operations Console UI (index.html, styles.css, app.js)
-├── data/findings.json                 # 15 enterprise benchmark findings
-├── docs/                              # Milestone 1-6 plans, phase plan & KNOWN_ISSUES_AND_VULNERABILITIES.md
+├── data/
+│   ├── findings.json                  # 15 enterprise benchmark findings
+│   └── training/                      # Gitignored cached public feeds & fp_training_dataset.csv (manifest.json)
+├── docs/                              # Milestone 1-6 plans, ENTERPRISE_EVOLUTION_AND_ML_PLAN.md & KNOWN_ISSUES_AND_VULNERABILITIES.md
 ├── tests/                             # API, auth, grounding, smoke, JSON repair & Priority tests
 └── ai_advisory/                       # Core Intelligence Package
     ├── models.py                      # Priority enum & domain schemas
@@ -257,6 +276,6 @@ c:\AI_Advisory\
     ├── nl_query/                      # Milestone 3: NL-to-Filter AST compiler & executor
     ├── next_check/                    # Milestone 4: Verification rules, safety tiers & MITRE suggester
     ├── dispatch/                      # Milestone 5: HITL state machine, edit distance, SHA-256 ledger & connectors
-    ├── analytics/                     # Milestone 6: Supervised FP classifier & posture drift / MTTR tracker
-    └── tests/                         # Subsystem unit & integration tests
+    ├── analytics/                     # Milestone 6 + Parts 2-3: dataset_builder.py, calibrated XGBoost fp_classifier.py & posture_drift.py
+    └── tests/                         # Subsystem unit & integration tests (incl. test_analytics.py, test_dataset_builder.py)
 ```
