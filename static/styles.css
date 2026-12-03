@@ -1934,3 +1934,72 @@ html, body {
 .nc-indicator-neg .nc-indicator-label {
     color: var(--status-good-text);
 }
+
+/* ==========================================================================
+   EMAIL OTP SESSION AUTHENTICATION MODAL & STATUS PILL
+   ========================================================================== */
+.session-auth-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 10px;
+    background-color: var(--surface-raised);
+    border: 1px solid var(--hairline);
+    border-radius: var(--radius-control);
+    color: var(--text-secondary);
+    font-family: var(--font-mono);
+    font-size: 11px;
+    cursor: pointer;
+    transition: border-color 140ms ease-out, color 140ms ease-out, background-color 140ms ease-out;
+}
+
+.session-auth-pill:hover {
+    color: var(--text-primary);
+    border-color: var(--hairline-strong);
+}
+
+.session-auth-pill.authenticated {
+    border-color: rgba(52, 211, 153, 0.35);
+    color: var(--status-good-text);
+}
+
+.auth-otp-code-input {
+    font-family: var(--font-mono);
+    font-size: 20px;
+    letter-spacing: 6px;
+    text-align: center;
+    padding: 10px 14px;
+}
+
+.auth-status-banner {
+    padding: 8px 12px;
+    border-radius: var(--radius-control);
+    font-size: 11.5px;
+    border: 1px solid var(--hairline);
+    background-color: var(--surface-raised);
+    color: var(--text-secondary);
+}
+
+.auth-status-banner.error {
+    border-color: rgba(248, 113, 113, 0.45);
+    color: var(--sev-crit-text);
+}
+
+.auth-status-banner.success {
+    border-color: rgba(52, 211, 153, 0.45);
+    color: var(--status-good-text);
+}
+
+.auth-secondary-link {
+    background: none;
+    border: none;
+    color: var(--text-muted);
+    font-size: 11px;
+    cursor: pointer;
+    text-decoration: underline;
+    padding: 0;
+}
+
+.auth-secondary-link:hover {
+    color: var(--text-primary);
+}

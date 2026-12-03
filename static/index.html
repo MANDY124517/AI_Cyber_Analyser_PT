@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>CyberTriage | Security Finding Triage & Advisory Console</title>
     <meta name="description" content="Operational AI-assisted security finding triage, root cause analysis, and automated remediation console for cybersecurity analysts and engineering teams.">
-    <link rel="stylesheet" href="styles.css?v=3.2.0">
+    <link rel="stylesheet" href="styles.css?v=3.3.0">
 </head>
 <body>
     <div class="app-shell">
@@ -29,6 +29,12 @@
                     <span class="status-dot idle" id="engine-status-dot"></span>
                     <span id="engine-status-text">Pipeline ready</span>
                 </div>
+                <button class="session-auth-pill" id="btn-auth-session" type="button" title="Session authentication & sign out">
+                    <span class="icon">
+                        <svg viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>
+                    </span>
+                    <span id="session-auth-label">Verify session</span>
+                </button>
             </div>
 
             <!-- Top Action Toolbar -->
@@ -1159,9 +1165,80 @@
                 </div>
             </div>
         </div>
+
+        <!-- EMAIL OTP SESSION AUTHENTICATION MODAL -->
+        <div class="modal-backdrop" id="auth-modal" style="display: none; z-index: 150;" role="dialog" aria-modal="true" aria-labelledby="auth-modal-title">
+            <div class="modal-dialog modal-sm">
+                <div class="modal-header-bar">
+                    <span class="modal-header-title" id="auth-modal-title">
+                        <span class="icon">
+                            <svg viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>
+                        </span>
+                        Session Email Verification
+                    </span>
+                    <button class="modal-close-btn" id="btn-close-auth" type="button" aria-label="Close modal">
+                        <span class="icon"><svg viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></span>
+                    </button>
+                </div>
+                <div class="modal-body-content">
+                    <p style="font-size: 12px; color: var(--text-secondary); line-height: 1.5;" id="auth-provider-note">
+                        Each active session requires a single-use 6-digit verification code sent to your email.
+                    </p>
+
+                    <div id="auth-status-banner" class="auth-status-banner" style="display: none;"></div>
+
+                    <!-- Step 1: Email Input -->
+                    <form id="auth-step-email" style="display: flex; flex-direction: column; gap: 12px;">
+                        <div class="form-group">
+                            <label class="form-label" for="auth-email-input">Authorized Email Address</label>
+                            <input type="email" id="auth-email-input" class="form-input" placeholder="analyst@company.com" autocomplete="email" required>
+                        </div>
+                        <button type="submit" class="btn btn-primary btn-xs" id="btn-request-otp" style="width: 100%; justify-content: center; height: 34px;">
+                            Send Verification Code
+                        </button>
+                    </form>
+
+                    <!-- Step 2: 6-Digit OTP Input -->
+                    <form id="auth-step-otp" style="display: none; flex-direction: column; gap: 12px;">
+                        <div class="form-group">
+                            <label class="form-label" for="auth-otp-input">6-Digit Code Sent to <strong id="auth-otp-email-display" style="color: var(--text-primary);"></strong></label>
+                            <input type="text" id="auth-otp-input" class="form-input auth-otp-code-input" placeholder="000000" maxlength="6" inputmode="numeric" autocomplete="one-time-code" required>
+                        </div>
+                        <button type="submit" class="btn btn-primary btn-xs" id="btn-verify-otp" style="width: 100%; justify-content: center; height: 34px;">
+                            Verify & Start Session
+                        </button>
+                        <div style="display: flex; justify-content: space-between; align-items: center;">
+                            <button type="button" class="auth-secondary-link" id="btn-resend-otp">Resend code</button>
+                            <button type="button" class="auth-secondary-link" id="btn-change-email">Change email</button>
+                        </div>
+                    </form>
+
+                    <!-- Optional Static API Token Fallback (Dev / Headless) -->
+                    <form id="auth-step-apikey" style="display: none; flex-direction: column; gap: 12px;">
+                        <div class="form-group">
+                            <label class="form-label" for="auth-apikey-input">API Token (API_AUTH_TOKEN)</label>
+                            <input type="password" id="auth-apikey-input" class="form-input" placeholder="Enter shared API token" autocomplete="off">
+                        </div>
+                        <button type="submit" class="btn btn-primary btn-xs" id="btn-submit-apikey" style="width: 100%; justify-content: center; height: 34px;">
+                            Authenticate with Token
+                        </button>
+                    </form>
+
+                    <!-- Active Session Footer (visible when already signed in) -->
+                    <div id="auth-active-footer" style="display: none; border-top: 1px solid var(--hairline); padding-top: 12px; justify-content: space-between; align-items: center;">
+                        <span id="auth-active-meta" style="font-size: 11px; font-family: var(--font-mono); color: var(--text-muted);"></span>
+                        <button type="button" class="btn btn-secondary btn-xs" id="btn-auth-logout">Sign out</button>
+                    </div>
+
+                    <div id="auth-mode-switch-row" style="text-align: center; padding-top: 4px;">
+                        <button type="button" class="auth-secondary-link" id="btn-toggle-apikey-mode">Use API token instead</button>
+                    </div>
+                </div>
+            </div>
+        </div>
     </div>
 
     <!-- Application Javascript Logic -->
-    <script src="app.js?v=3.1.0"></script>
+    <script src="app.js?v=3.3.0"></script>
 </body>
 </html>

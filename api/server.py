@@ -27,13 +27,21 @@ logging.basicConfig(
 )
 logger = logging.getLogger("CyberTriageServer")
 
-from fastapi import APIRouter, FastAPI, HTTPException, Body, Response, Request, Query, Security
+from fastapi import APIRouter, FastAPI, HTTPException, Body, Response, Request, Query, Security, Depends
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import HTMLResponse, JSONResponse, FileResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
-from api.auth import verify_api_token
+from api.auth import (
+    OTPCooldownError,
+    OTPVerificationError,
+    SESSION_COOKIE_NAME,
+    get_optional_session_info,
+    otp_manager,
+    verify_api_token,
+)
+from api.email_delivery import EmailDeliveryError
 from models import SecurityFinding, FindingAnalysis, EnrichedFinding, BatchReport, Priority
 from pipeline.runner import FindingsPipelineRunner
 from pipeline.ai_engine import CybersecurityAIEngine
@@ -81,8 +89,93 @@ app = FastAPI(
     version="2.0.0"
 )
 
-# Authenticated router for all /api/* endpoints
+# Public Email OTP / Session Auth router & Authenticated /api/* router
+auth_router = APIRouter(prefix="/api/auth", tags=["Authentication"])
 api_router = APIRouter(dependencies=[Security(verify_api_token)])
+
+
+class OTPRequestPayload(BaseModel):
+    """Payload to request a new single-use email verification token."""
+
+    email: str
+
+
+class OTPVerifyPayload(BaseModel):
+    """Payload to verify an emailed OTP and establish an authenticated session."""
+
+    email: str
+    code: str
+
+
+@auth_router.get("/session", response_model=Dict[str, Any])
+async def get_auth_session(session_info: Dict[str, Any] = Depends(get_optional_session_info)) -> Dict[str, Any]:
+    """Return current authentication state and configured email OTP delivery metadata."""
+    return session_info
+
+
+@auth_router.post("/request-token", response_model=Dict[str, Any])
+async def request_email_otp(payload: OTPRequestPayload) -> Dict[str, Any]:
+    """Generate and email a new single-use verification code for the user's session."""
+    try:
+        return otp_manager.request_challenge(payload.email)
+    except OTPCooldownError as exc:
+        raise HTTPException(
+            status_code=429,
+            detail=str(exc),
+            headers={"Retry-After": str(exc.retry_after_seconds)},
+        )
+    except EmailDeliveryError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@auth_router.post("/verify-token", response_model=Dict[str, Any])
+async def verify_email_otp(payload: OTPVerifyPayload, response: Response) -> Dict[str, Any]:
+    """Verify emailed OTP code and issue an HttpOnly signed session cookie + bearer token."""
+    try:
+        session = otp_manager.verify_challenge(payload.email, payload.code)
+    except OTPVerificationError as exc:
+        raise HTTPException(status_code=401, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    cookie_secure = os.getenv("AUTH_COOKIE_SECURE", "false").strip().lower() in {"1", "true", "yes"}
+    response.set_cookie(
+        key=SESSION_COOKIE_NAME,
+        value=session.token,
+        max_age=session.ttl_seconds,
+        httponly=True,
+        samesite="lax",
+        secure=cookie_secure,
+        path="/",
+    )
+    logger.info(f"Authenticated email OTP session started for {session.email} (expires {session.expires_at}).")
+    return {
+        "authenticated": True,
+        "email": session.email,
+        "access_token": session.token,
+        "expires_at": session.expires_at,
+        "ttl_seconds": session.ttl_seconds,
+    }
+
+
+@auth_router.post("/logout", response_model=Dict[str, Any])
+async def logout_session(request: Request, response: Response) -> Dict[str, Any]:
+    """Revoke active session token and clear cookie so next login requires a fresh email OTP."""
+    revoked = False
+    cookie_token = request.cookies.get(SESSION_COOKIE_NAME)
+    if cookie_token:
+        revoked = otp_manager.revoke_session_token(cookie_token) or revoked
+
+    auth_header = request.headers.get("Authorization", "")
+    if auth_header.lower().startswith("bearer "):
+        bearer_val = auth_header[7:].strip()
+        revoked = otp_manager.revoke_session_token(bearer_val) or revoked
+
+    response.delete_cookie(key=SESSION_COOKIE_NAME, path="/")
+    logger.info("Authenticated session signed out and session cookie cleared.")
+    return {"authenticated": False, "revoked": revoked}
 
 
 @app.get("/health", response_model=Dict[str, str])
@@ -110,10 +203,12 @@ async def log_requests(
         
     return response
 
-# Enable CORS
+# Enable CORS with explicit origins (supports HttpOnly session cookies securely)
+_cors_origins_raw = os.getenv("CORS_ALLOWED_ORIGINS", "http://127.0.0.1:8000,http://localhost:8000")
+_cors_origins = [origin.strip() for origin in _cors_origins_raw.split(",") if origin.strip()]
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=_cors_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -1141,6 +1236,7 @@ async def get_logs(limit: int = 100) -> Dict[str, Any]:
     return {"log_file": LOG_FILE, "total_lines": len(lines), "logs": [line.strip() for line in lines[-limit:]]}
 
 
+app.include_router(auth_router)
 app.include_router(api_router)
 
 # Mount static directory for Frontend Dashboard

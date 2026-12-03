@@ -1,23 +1,46 @@
 // CyberTriage Enterprise Security Operations Console Application Logic
 
-// Inject bearer token for authenticated /api/* endpoints and prompt on 401
+// Session state & promise deduplication for Email OTP login prompts
+let currentAuthSession = {
+    authenticated: false,
+    actor: null,
+    auth_method: null,
+    expires_at: null,
+    email_provider: 'auto',
+    session_ttl_minutes: 30,
+    allow_api_token_fallback: true
+};
+let pendingAuthPromise = null;
+
+// Send HttpOnly session cookies (or optional dev API token fallback) on /api/* endpoints
 const _nativeFetch = window.fetch.bind(window);
 window.fetch = async function (resource, init = {}) {
     const url = typeof resource === 'string' ? resource : (resource && resource.url) || '';
     if (url.startsWith('/api/')) {
-        let token = localStorage.getItem('cybertriage_api_token') || '';
         const headers = new Headers(init.headers || {});
-        if (token && !headers.has('Authorization') && !headers.has('X-API-Key')) {
-            headers.set('Authorization', `Bearer ${token}`);
+        const fallbackToken = localStorage.getItem('cybertriage_api_token') || '';
+        if (fallbackToken && !headers.has('Authorization') && !headers.has('X-API-Key')) {
+            headers.set('Authorization', `Bearer ${fallbackToken}`);
         }
-        let resp = await _nativeFetch(resource, { ...init, headers });
-        if (resp.status === 401) {
-            const entered = window.prompt('Enter CyberTriage API Token (API_AUTH_TOKEN):', token);
-            if (entered && entered.trim()) {
-                token = entered.trim();
-                localStorage.setItem('cybertriage_api_token', token);
-                headers.set('Authorization', `Bearer ${token}`);
-                resp = await _nativeFetch(resource, { ...init, headers });
+        const fetchOpts = {
+            ...init,
+            headers,
+            credentials: init.credentials || 'same-origin'
+        };
+        let resp = await _nativeFetch(resource, fetchOpts);
+        if (resp.status === 401 && !url.startsWith('/api/auth/')) {
+            const authed = await requestInteractiveAuth();
+            if (authed) {
+                const retryHeaders = new Headers(init.headers || {});
+                const updatedFallback = localStorage.getItem('cybertriage_api_token') || '';
+                if (updatedFallback && !retryHeaders.has('Authorization') && !retryHeaders.has('X-API-Key')) {
+                    retryHeaders.set('Authorization', `Bearer ${updatedFallback}`);
+                }
+                resp = await _nativeFetch(resource, {
+                    ...init,
+                    headers: retryHeaders,
+                    credentials: init.credentials || 'same-origin'
+                });
             }
         }
         return resp;
@@ -230,10 +253,350 @@ const tabNavBtns = document.querySelectorAll('.tab-nav-btn');
 const tabContentPanels = document.querySelectorAll('.tab-content-panel');
 
 // INITIALIZATION
-document.addEventListener('DOMContentLoaded', () => {
-    fetchFindings();
+document.addEventListener('DOMContentLoaded', async () => {
     setupEventListeners();
+    setupAuthModalListeners();
+    await initAuthenticatedSession();
 });
+
+// EMAIL OTP & SESSION AUTHENTICATION UI CONTROLLER
+const authModal = document.getElementById('auth-modal');
+const btnAuthSession = document.getElementById('btn-auth-session');
+const sessionAuthLabel = document.getElementById('session-auth-label');
+const btnCloseAuth = document.getElementById('btn-close-auth');
+const authProviderNote = document.getElementById('auth-provider-note');
+const authStatusBanner = document.getElementById('auth-status-banner');
+const authStepEmail = document.getElementById('auth-step-email');
+const authEmailInput = document.getElementById('auth-email-input');
+const btnRequestOtp = document.getElementById('btn-request-otp');
+const authStepOtp = document.getElementById('auth-step-otp');
+const authOtpEmailDisplay = document.getElementById('auth-otp-email-display');
+const authOtpInput = document.getElementById('auth-otp-input');
+const btnVerifyOtp = document.getElementById('btn-verify-otp');
+const btnResendOtp = document.getElementById('btn-resend-otp');
+const btnChangeEmail = document.getElementById('btn-change-email');
+const authStepApiKey = document.getElementById('auth-step-apikey');
+const authApiKeyInput = document.getElementById('auth-apikey-input');
+const authActiveFooter = document.getElementById('auth-active-footer');
+const authActiveMeta = document.getElementById('auth-active-meta');
+const btnAuthLogout = document.getElementById('btn-auth-logout');
+const authModeSwitchRow = document.getElementById('auth-mode-switch-row');
+const btnToggleApiKeyMode = document.getElementById('btn-toggle-apikey-mode');
+
+let authResendTimer = null;
+let authPendingResolver = null;
+let authApiKeyMode = false;
+
+function showAuthBanner(message, type = '') {
+    if (!authStatusBanner) return;
+    if (!message) {
+        authStatusBanner.style.display = 'none';
+        authStatusBanner.textContent = '';
+        authStatusBanner.className = 'auth-status-banner';
+        return;
+    }
+    authStatusBanner.style.display = 'block';
+    authStatusBanner.textContent = message;
+    authStatusBanner.className = `auth-status-banner${type ? ' ' + type : ''}`;
+}
+
+function updateSessionAuthPill() {
+    if (!btnAuthSession || !sessionAuthLabel) return;
+    if (currentAuthSession && currentAuthSession.authenticated) {
+        btnAuthSession.classList.add('authenticated');
+        sessionAuthLabel.textContent = currentAuthSession.actor
+            ? `${currentAuthSession.actor} · Session active`
+            : 'Session active';
+    } else {
+        btnAuthSession.classList.remove('authenticated');
+        sessionAuthLabel.textContent = 'Verify session';
+    }
+}
+
+function resetAuthStepsToEmail() {
+    authApiKeyMode = false;
+    if (authStepEmail) authStepEmail.style.display = 'flex';
+    if (authStepOtp) authStepOtp.style.display = 'none';
+    if (authStepApiKey) authStepApiKey.style.display = 'none';
+    if (btnToggleApiKeyMode) btnToggleApiKeyMode.textContent = 'Use API token instead';
+    if (authOtpInput) authOtpInput.value = '';
+}
+
+function startResendCooldown(seconds) {
+    if (authResendTimer) clearInterval(authResendTimer);
+    if (!btnResendOtp) return;
+    let remaining = Math.max(0, Number(seconds) || 0);
+    if (remaining <= 0) {
+        btnResendOtp.disabled = false;
+        btnResendOtp.textContent = 'Resend code';
+        return;
+    }
+    btnResendOtp.disabled = true;
+    btnResendOtp.textContent = `Resend in ${remaining}s`;
+    authResendTimer = setInterval(() => {
+        remaining -= 1;
+        if (remaining <= 0) {
+            clearInterval(authResendTimer);
+            authResendTimer = null;
+            btnResendOtp.disabled = false;
+            btnResendOtp.textContent = 'Resend code';
+        } else {
+            btnResendOtp.textContent = `Resend in ${remaining}s`;
+        }
+    }, 1000);
+}
+
+async function refreshAuthSessionStatus() {
+    try {
+        const resp = await _nativeFetch('/api/auth/session', {
+            headers: localStorage.getItem('cybertriage_api_token')
+                ? { 'Authorization': `Bearer ${localStorage.getItem('cybertriage_api_token')}` }
+                : {},
+            credentials: 'same-origin'
+        });
+        if (resp.ok) {
+            currentAuthSession = await resp.json();
+        }
+    } catch (_) {
+        // Preserve previous state on transient failure
+    }
+    updateSessionAuthPill();
+    if (authProviderNote && currentAuthSession) {
+        const providerLabel = currentAuthSession.email_provider === 'console'
+            ? 'local console fallback (check server logs for OTP)'
+            : `${currentAuthSession.email_provider} email delivery`;
+        authProviderNote.textContent = `Every session verifies via a fresh single-use 6-digit code (${providerLabel}, ${currentAuthSession.session_ttl_minutes || 30}m TTL).`;
+    }
+    if (authModeSwitchRow && currentAuthSession) {
+        authModeSwitchRow.style.display = currentAuthSession.allow_api_token_fallback ? 'block' : 'none';
+    }
+    return currentAuthSession;
+}
+
+function openAuthModal(prefillMessage = '') {
+    if (!authModal) return;
+    showAuthBanner(prefillMessage, '');
+    const savedEmail = localStorage.getItem('cybertriage_last_email') || '';
+    if (authEmailInput && savedEmail && !authEmailInput.value) {
+        authEmailInput.value = savedEmail;
+    }
+    resetAuthStepsToEmail();
+    if (authActiveFooter && authActiveMeta) {
+        if (currentAuthSession && currentAuthSession.authenticated) {
+            authActiveFooter.style.display = 'flex';
+            const expText = currentAuthSession.expires_at
+                ? ` · expires ${new Date(currentAuthSession.expires_at).toLocaleTimeString()}`
+                : '';
+            authActiveMeta.textContent = `Signed in: ${currentAuthSession.actor}${expText}`;
+        } else {
+            authActiveFooter.style.display = 'none';
+        }
+    }
+    openModal(authModal);
+    if (authEmailInput) {
+        setTimeout(() => authEmailInput.focus(), 40);
+    }
+}
+
+function closeAuthModalAndResolve(authed) {
+    closeModal(authModal);
+    if (authPendingResolver) {
+        const resolveFn = authPendingResolver;
+        authPendingResolver = null;
+        pendingAuthPromise = null;
+        resolveFn(Boolean(authed));
+    }
+}
+
+function requestInteractiveAuth() {
+    if (pendingAuthPromise) return pendingAuthPromise;
+    pendingAuthPromise = new Promise((resolve) => {
+        authPendingResolver = resolve;
+        openAuthModal('Session authentication required. Request a single-use code to continue.');
+    });
+    return pendingAuthPromise;
+}
+
+async function initAuthenticatedSession() {
+    const info = await refreshAuthSessionStatus();
+    if (info && info.authenticated) {
+        await fetchFindings();
+    } else {
+        setEngineStatus('idle', 'Verification required');
+        if (findingsListEl) {
+            findingsListEl.innerHTML = `
+                <div style="padding: 18px; color: var(--text-secondary); font-size: 12px; text-align: center; display: flex; flex-direction: column; gap: 10px; align-items: center;">
+                    <span>Sign in with an email verification OTP to start this session.</span>
+                    <button class="btn btn-primary btn-xs" type="button" onclick="openAuthModal()">Verify Session via Email</button>
+                </div>
+            `;
+        }
+        openAuthModal();
+    }
+}
+
+function setupAuthModalListeners() {
+    if (btnAuthSession) {
+        btnAuthSession.addEventListener('click', async () => {
+            await refreshAuthSessionStatus();
+            openAuthModal();
+        });
+    }
+    if (btnCloseAuth) {
+        btnCloseAuth.addEventListener('click', () => closeAuthModalAndResolve(false));
+    }
+    if (btnToggleApiKeyMode) {
+        btnToggleApiKeyMode.addEventListener('click', () => {
+            authApiKeyMode = !authApiKeyMode;
+            showAuthBanner('');
+            if (authApiKeyMode) {
+                authStepEmail.style.display = 'none';
+                authStepOtp.style.display = 'none';
+                authStepApiKey.style.display = 'flex';
+                btnToggleApiKeyMode.textContent = 'Use Email OTP verification instead';
+                if (authApiKeyInput) authApiKeyInput.focus();
+            } else {
+                resetAuthStepsToEmail();
+                if (authEmailInput) authEmailInput.focus();
+            }
+        });
+    }
+    if (btnChangeEmail) {
+        btnChangeEmail.addEventListener('click', () => {
+            showAuthBanner('');
+            resetAuthStepsToEmail();
+            if (authEmailInput) authEmailInput.focus();
+        });
+    }
+
+    async function handleOtpRequest(emailVal) {
+        const cleanEmail = (emailVal || '').trim();
+        if (!cleanEmail) return;
+        showAuthBanner('Sending verification code...', '');
+        if (btnRequestOtp) btnRequestOtp.disabled = true;
+        if (btnResendOtp) btnResendOtp.disabled = true;
+        try {
+            const resp = await _nativeFetch('/api/auth/request-token', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ email: cleanEmail }),
+                credentials: 'same-origin'
+            });
+            const data = await resp.json().catch(() => ({}));
+            if (!resp.ok) {
+                showAuthBanner(data.detail || 'Could not send verification code.', 'error');
+                return;
+            }
+            localStorage.setItem('cybertriage_last_email', cleanEmail);
+            authStepEmail.style.display = 'none';
+            authStepApiKey.style.display = 'none';
+            authStepOtp.style.display = 'flex';
+            if (authOtpEmailDisplay) authOtpEmailDisplay.textContent = cleanEmail;
+            const channelNote = data.provider === 'console'
+                ? 'Code logged in server console (local fallback). Enter the 6-digit code below.'
+                : `A new 6-digit code was sent via ${data.provider}.`;
+            showAuthBanner(channelNote, 'success');
+            startResendCooldown(data.cooldown_seconds || 30);
+            if (authOtpInput) {
+                authOtpInput.value = '';
+                authOtpInput.focus();
+            }
+        } catch (err) {
+            showAuthBanner('Network error while requesting verification code.', 'error');
+        } finally {
+            if (btnRequestOtp) btnRequestOtp.disabled = false;
+        }
+    }
+
+    if (authStepEmail) {
+        authStepEmail.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            await handleOtpRequest(authEmailInput.value);
+        });
+    }
+    if (btnResendOtp) {
+        btnResendOtp.addEventListener('click', async () => {
+            await handleOtpRequest(authEmailInput.value);
+        });
+    }
+    if (authStepOtp) {
+        authStepOtp.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const cleanEmail = (authEmailInput.value || '').trim();
+            const cleanCode = (authOtpInput.value || '').trim();
+            if (!cleanCode) return;
+            if (btnVerifyOtp) btnVerifyOtp.disabled = true;
+            showAuthBanner('Verifying code...', '');
+            try {
+                const resp = await _nativeFetch('/api/auth/verify-token', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ email: cleanEmail, code: cleanCode }),
+                    credentials: 'same-origin'
+                });
+                const data = await resp.json().catch(() => ({}));
+                if (!resp.ok) {
+                    showAuthBanner(data.detail || 'Invalid or expired verification code.', 'error');
+                    return;
+                }
+                localStorage.removeItem('cybertriage_api_token');
+                await refreshAuthSessionStatus();
+                setEngineStatus('idle', 'Pipeline ready');
+                const shouldReloadFindings = !pendingAuthPromise;
+                closeAuthModalAndResolve(true);
+                if (shouldReloadFindings) {
+                    await fetchFindings();
+                }
+            } catch (err) {
+                showAuthBanner('Verification request failed.', 'error');
+            } finally {
+                if (btnVerifyOtp) btnVerifyOtp.disabled = false;
+            }
+        });
+    }
+    if (authStepApiKey) {
+        authStepApiKey.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const tokenVal = (authApiKeyInput.value || '').trim();
+            if (!tokenVal) return;
+            localStorage.setItem('cybertriage_api_token', tokenVal);
+            const info = await refreshAuthSessionStatus();
+            if (info && info.authenticated) {
+                if (authApiKeyInput) authApiKeyInput.value = '';
+                setEngineStatus('idle', 'Pipeline ready');
+                const shouldReloadFindings = !pendingAuthPromise;
+                closeAuthModalAndResolve(true);
+                if (shouldReloadFindings) {
+                    await fetchFindings();
+                }
+            } else {
+                localStorage.removeItem('cybertriage_api_token');
+                showAuthBanner('Invalid API token.', 'error');
+            }
+        });
+    }
+    if (btnAuthLogout) {
+        btnAuthLogout.addEventListener('click', async () => {
+            localStorage.removeItem('cybertriage_api_token');
+            await _nativeFetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' });
+            allFindings = [];
+            selectedFindingId = null;
+            await refreshAuthSessionStatus();
+            setEngineStatus('idle', 'Signed out');
+            if (inspectorContentEl) inspectorContentEl.style.display = 'none';
+            if (inspectorEmptyEl) inspectorEmptyEl.style.display = 'flex';
+            if (findingsListEl) {
+                findingsListEl.innerHTML = `
+                    <div style="padding: 18px; color: var(--text-secondary); font-size: 12px; text-align: center; display: flex; flex-direction: column; gap: 10px; align-items: center;">
+                        <span>Signed out. Request a new email OTP to begin a new session.</span>
+                        <button class="btn btn-primary btn-xs" type="button" onclick="openAuthModal()">Verify Session via Email</button>
+                    </div>
+                `;
+            }
+            openAuthModal('Signed out. Enter your email to receive a new verification code.');
+        });
+    }
+}
 
 function setupEventListeners() {
     // Search input
@@ -653,9 +1016,15 @@ function closeModal(modal) {
 }
 
 function closeAllModals() {
-    [importModal, sandboxModal, exportModal, logsModal, tosModal, privacyModal, correlationModal, attackPathsModal, queryGuideModal, nextChecksModal].forEach(m => {
+    [importModal, sandboxModal, exportModal, logsModal, tosModal, privacyModal, correlationModal, attackPathsModal, queryGuideModal, nextChecksModal, authModal].forEach(m => {
         if (m) m.style.display = 'none';
     });
+    if (authPendingResolver) {
+        const resolveFn = authPendingResolver;
+        authPendingResolver = null;
+        pendingAuthPromise = null;
+        resolveFn(false);
+    }
 }
 
 function setEngineStatus(state, message) {
@@ -667,6 +1036,16 @@ function setEngineStatus(state, message) {
 async function fetchFindings() {
     try {
         const resp = await fetch('/api/findings');
+        if (resp.status === 401) {
+            findingsListEl.innerHTML = `
+                <div style="padding: 18px; color: var(--text-secondary); font-size: 12px; text-align: center; display: flex; flex-direction: column; gap: 10px; align-items: center;">
+                    <span>Session verification required.</span>
+                    <button class="btn btn-primary btn-xs" type="button" onclick="openAuthModal()">Verify Session via Email</button>
+                </div>
+            `;
+            setEngineStatus('idle', 'Verification required');
+            return;
+        }
         if (!resp.ok) throw new Error('Failed to fetch findings');
         const rawList = await resp.json();
         // Strict deduplication by ID
