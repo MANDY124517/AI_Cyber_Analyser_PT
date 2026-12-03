@@ -4,6 +4,7 @@ import os
 import sys
 import json
 import time
+import asyncio
 import logging
 from typing import List, Dict, Any, Optional, Callable, Awaitable, Tuple
 
@@ -11,6 +12,12 @@ from typing import List, Dict, Any, Optional, Callable, Awaitable, Tuple
 PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 if PROJECT_ROOT not in sys.path:
     sys.path.insert(0, PROJECT_ROOT)
+
+try:
+    from dotenv import load_dotenv
+    load_dotenv(os.path.join(PROJECT_ROOT, ".env"), override=False)
+except ImportError:
+    pass
 
 LOGS_DIR = os.path.join(PROJECT_ROOT, "logs")
 os.makedirs(LOGS_DIR, exist_ok=True)
@@ -117,7 +124,7 @@ async def get_auth_session(session_info: Dict[str, Any] = Depends(get_optional_s
 async def request_email_otp(payload: OTPRequestPayload) -> Dict[str, Any]:
     """Generate and email a new single-use verification code for the user's session."""
     try:
-        return otp_manager.request_challenge(payload.email)
+        return await asyncio.to_thread(otp_manager.request_challenge, payload.email)
     except OTPCooldownError as exc:
         raise HTTPException(
             status_code=429,

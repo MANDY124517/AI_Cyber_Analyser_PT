@@ -197,3 +197,47 @@ def test_email_delivery_providers_and_console_fallback(monkeypatch) -> None:
         assert False, "Expected EmailDeliveryError"
     except email_delivery.EmailDeliveryError:
         pass
+
+
+def test_gmail_smtp_strips_app_password_spaces(monkeypatch) -> None:
+    """Gmail App Passwords copied with spaces must be normalized before SMTP login."""
+    monkeypatch.setenv("AUTH_EMAIL_PROVIDER", "smtp")
+    monkeypatch.setenv("SMTP_HOST", "smtp.gmail.com")
+    monkeypatch.setenv("SMTP_PORT", "587")
+    monkeypatch.setenv("SMTP_USER", "analyst@gmail.com")
+    monkeypatch.setenv("SMTP_PASSWORD", "abcd efgh ijkl mnop")
+    monkeypatch.setenv("AUTH_EMAIL_CONSOLE_FALLBACK", "false")
+
+    recorded = {}
+
+    class DummySMTP:
+        def __init__(self, host, port, timeout=15):
+            recorded["host"] = host
+            recorded["port"] = port
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def ehlo(self):
+            pass
+
+        def starttls(self):
+            recorded["tls"] = True
+
+        def login(self, user, password):
+            recorded["user"] = user
+            recorded["password"] = password
+
+        def send_message(self, msg):
+            recorded["to"] = msg["To"]
+
+    monkeypatch.setattr(email_delivery.smtplib, "SMTP", DummySMTP)
+    res = email_delivery.send_otp_email("recipient@example.com", "778899", ttl_seconds=300)
+    assert res.provider == "smtp"
+    assert res.delivered is True
+    assert recorded["host"] == "smtp.gmail.com"
+    assert recorded["password"] == "abcdefghijklmnop"
+    assert recorded["tls"] is True

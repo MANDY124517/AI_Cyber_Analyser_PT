@@ -492,10 +492,21 @@ function setupAuthModalListeners() {
             authStepApiKey.style.display = 'none';
             authStepOtp.style.display = 'flex';
             if (authOtpEmailDisplay) authOtpEmailDisplay.textContent = cleanEmail;
-            const channelNote = data.provider === 'console'
-                ? 'Code logged in server console (local fallback). Enter the 6-digit code below.'
-                : `A new 6-digit code was sent via ${data.provider}.`;
-            showAuthBanner(channelNote, 'success');
+            if (data.provider === 'console') {
+                if (data.fallback_used) {
+                    showAuthBanner(
+                        `Email delivery failed (${data.detail || 'provider unavailable'}). Check SMTP/API credentials in .env or read the code in logs/server.log.`,
+                        'error'
+                    );
+                } else {
+                    showAuthBanner(
+                        'No SMTP / Resend / SendGrid keys configured in .env — no email sent. Configure .env or read the 6-digit code in server terminal / logs/server.log.',
+                        ''
+                    );
+                }
+            } else {
+                showAuthBanner(`A new 6-digit code was sent via ${data.provider}. Check your inbox.`, 'success');
+            }
             startResendCooldown(data.cooldown_seconds || 30);
             if (authOtpInput) {
                 authOtpInput.value = '';

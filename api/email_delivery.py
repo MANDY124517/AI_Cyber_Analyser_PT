@@ -84,6 +84,8 @@ def _send_via_smtp(recipient: str, subject: str, text_body: str, html_body: str)
     port = int(os.getenv("SMTP_PORT", "587").strip() or "587")
     user = os.getenv("SMTP_USER", "").strip()
     password = os.getenv("SMTP_PASSWORD", "").strip()
+    if "gmail.com" in host.lower():
+        password = password.replace(" ", "")
     sender = os.getenv("SMTP_FROM", "").strip() or user
     use_ssl = os.getenv("SMTP_USE_SSL", "false").strip().lower() in {"1", "true", "yes"}
     use_tls = os.getenv("SMTP_USE_TLS", "true").strip().lower() in {"1", "true", "yes"}
@@ -223,6 +225,6 @@ def send_otp_email(recipient: str, otp_code: str, ttl_seconds: int = 300) -> Del
                 recipient,
                 otp_code,
                 ttl_minutes,
-                reason=f"{provider} unavailable",
+                reason=f"{provider} failed: {type(exc).__name__}",
             )
         raise EmailDeliveryError(f"Failed to send verification email via {provider}: {exc}") from exc

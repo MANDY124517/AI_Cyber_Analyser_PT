@@ -211,6 +211,7 @@ class EmailOTPAuthManager:
             "sent": delivery.delivered,
             "provider": delivery.provider,
             "fallback_used": delivery.fallback_used,
+            "detail": delivery.detail,
             "cooldown_seconds": cooldown,
             "expires_in_seconds": ttl,
             "message": "If this email is authorized, a verification code has been sent.",
