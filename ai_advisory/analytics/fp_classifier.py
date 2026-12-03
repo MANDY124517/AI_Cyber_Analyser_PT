@@ -88,22 +88,44 @@ def _unpack_item(item: Any) -> Tuple[Any, Optional[Mapping[str, Any]], Optional[
     return item, getattr(item, "threat_intel", None), getattr(item, "prioritization", None)
 
 
+_NUMERIC_DF_COLUMNS: Tuple[str, ...] = (
+    "cvss_score",
+    "epss_score",
+    "epss_percentile",
+    "cisa_kev_listed",
+    "has_exploitdb_poc",
+    "is_internet_facing",
+    "is_non_prod_env",
+    "has_cve",
+    "has_payload_evidence",
+    "edit_distance_delta",
+)
+_CATEGORICAL_DF_COLUMNS: Tuple[str, ...] = ("category", "discovery_tool")
+
+
 class SupervisedFPClassifier:
     """
-    Pure-Python supervised L2-regularized Logistic Regression classifier predicting
-    whether a security finding is a false positive / suppressible alert.
+    Supervised ML classifier predicting false-positive / suppressible findings.
+    Supports full scikit-learn + XGBoost calibrated pipelines (persisted via joblib)
+    with a pure-Python L2 logistic regression and cold-start domain prior fallback.
     """
 
     def __init__(
         self,
         model_path: Optional[str] = None,
+        joblib_path: Optional[str] = None,
         min_training_samples: int = 4,
     ) -> None:
+        root_dir = os.path.dirname(os.path.dirname(os.path.dirname(__file__)))
         if model_path:
             self.model_path = model_path
+            self.joblib_path = joblib_path or os.path.join(
+                os.path.dirname(os.path.abspath(model_path)),
+                "fp_classifier.joblib",
+            )
         else:
-            root_dir = os.path.dirname(os.path.dirname(os.path.dirname(__file__)))
             self.model_path = os.path.join(root_dir, "logs", "fp_model.json")
+            self.joblib_path = joblib_path or os.path.join(root_dir, "logs", "models", "fp_classifier.joblib")
 
         self.min_training_samples = min_training_samples
         self._lock = threading.RLock()
@@ -112,29 +134,42 @@ class SupervisedFPClassifier:
         self.bias: float = COLD_START_BIAS
         self.weights: Dict[str, float] = dict(COLD_START_WEIGHTS)
         self.metrics: ClassifierMetrics = ClassifierMetrics()
+        self._sklearn_pipeline: Any = None
+        self._sklearn_feature_directions: Dict[str, float] = {}
         self._load_model()
 
     def _load_model(self) -> None:
-        """Load trained classifier weights from disk if present."""
+        """Load persisted JSON metadata and optional calibrated sklearn/joblib pipeline."""
         with self._lock:
-            if not os.path.exists(self.model_path):
-                return
-            try:
-                with open(self.model_path, "r", encoding="utf-8") as f:
-                    payload = json.load(f)
-                self.model_version = str(payload.get("model_version", self.model_version))
-                self.used_cold_start_prior = bool(payload.get("used_cold_start_prior", True))
-                self.bias = float(payload.get("bias", COLD_START_BIAS))
-                raw_weights = payload.get("weights", {})
-                if isinstance(raw_weights, dict):
-                    self.weights = {str(k): float(v) for k, v in raw_weights.items()}
-                if isinstance(payload.get("metrics"), dict):
-                    self.metrics = ClassifierMetrics.model_validate(payload["metrics"])
-            except Exception as e:
-                logger.warning(f"Failed to load persisted FP classifier from {self.model_path}: {e}")
+            if os.path.exists(self.model_path):
+                try:
+                    with open(self.model_path, "r", encoding="utf-8") as f:
+                        payload = json.load(f)
+                    self.model_version = str(payload.get("model_version", self.model_version))
+                    self.used_cold_start_prior = bool(payload.get("used_cold_start_prior", True))
+                    self.bias = float(payload.get("bias", COLD_START_BIAS))
+                    raw_weights = payload.get("weights", {})
+                    if isinstance(raw_weights, dict):
+                        self.weights = {str(k): float(v) for k, v in raw_weights.items()}
+                    raw_dirs = payload.get("feature_directions", {})
+                    if isinstance(raw_dirs, dict):
+                        self._sklearn_feature_directions = {str(k): float(v) for k, v in raw_dirs.items()}
+                    if isinstance(payload.get("metrics"), dict):
+                        self.metrics = ClassifierMetrics.model_validate(payload["metrics"])
+                except Exception as e:
+                    logger.warning(f"Failed to load persisted FP classifier from {self.model_path}: {e}")
+
+            if os.path.exists(self.joblib_path):
+                try:
+                    import joblib
+
+                    self._sklearn_pipeline = joblib.load(self.joblib_path)
+                except Exception as e:
+                    logger.warning(f"Could not load sklearn/joblib pipeline from {self.joblib_path}: {e}")
+                    self._sklearn_pipeline = None
 
     def _save_model(self) -> None:
-        """Atomically persist trained weights and metrics to disk."""
+        """Atomically persist metadata JSON and weights to disk."""
         abs_path = os.path.abspath(self.model_path)
         parent_dir = os.path.dirname(abs_path)
         os.makedirs(parent_dir, exist_ok=True)
@@ -146,6 +181,7 @@ class SupervisedFPClassifier:
                     "used_cold_start_prior": self.used_cold_start_prior,
                     "bias": self.bias,
                     "weights": self.weights,
+                    "feature_directions": self._sklearn_feature_directions,
                     "metrics": self.metrics.model_dump(),
                 }
                 fd, tmp_path = tempfile.mkstemp(prefix=".fp_model_", suffix=".tmp", dir=parent_dir)
@@ -162,6 +198,28 @@ class SupervisedFPClassifier:
                         os.remove(tmp_path)
                     except OSError:
                         pass
+
+    def _save_joblib_pipeline(self, pipeline_obj: Any) -> None:
+        """Atomically persist trained scikit-learn Pipeline artifact using joblib."""
+        import joblib
+
+        abs_path = os.path.abspath(self.joblib_path)
+        parent_dir = os.path.dirname(abs_path)
+        os.makedirs(parent_dir, exist_ok=True)
+        tmp_path: Optional[str] = None
+        try:
+            fd, tmp_path = tempfile.mkstemp(prefix=".fp_clf_", suffix=".joblib.tmp", dir=parent_dir)
+            os.close(fd)
+            joblib.dump(pipeline_obj, tmp_path)
+            os.replace(tmp_path, abs_path)
+            tmp_path = None
+        except Exception:
+            if tmp_path and os.path.exists(tmp_path):
+                try:
+                    os.remove(tmp_path)
+                except OSError:
+                    pass
+            raise
 
     @staticmethod
     def extract_features(
@@ -226,6 +284,39 @@ class SupervisedFPClassifier:
         return features
 
     @staticmethod
+    def extract_tabular_row(
+        finding: Any,
+        threat_intel: Optional[Mapping[str, Any]] = None,
+        prioritization: Optional[Mapping[str, Any]] = None,
+        signoff: Optional[SignoffRecord] = None,
+    ) -> Dict[str, Any]:
+        """Build a 12-feature dictionary matching the tabular ML training DataFrame schema."""
+        f_dict = _coerce_dict(finding)
+        intel = dict(threat_intel or {})
+        feats = SupervisedFPClassifier.extract_features(
+            f_dict,
+            threat_intel=intel,
+            prioritization=prioritization,
+            signoff=signoff,
+        )
+        asset_str = str(f_dict.get("asset") or "").lower()
+        is_internet = 0 if (feats["is_non_prod_env"] or any(d in asset_str for d in (".internal", ".corp", ".local"))) else 1
+        return {
+            "cvss_score": round(feats["cvss_score"] if "cvss_score" in feats else feats["cvss_norm"] * 10.0, 2),
+            "epss_score": feats["epss_score"],
+            "epss_percentile": float(intel.get("epss_percentile") or 0.0),
+            "cisa_kev_listed": int(feats["cisa_kev_listed"]),
+            "has_exploitdb_poc": int(intel.get("cisa_kev_listed") or intel.get("has_exploitdb_poc") or 0),
+            "is_internet_facing": is_internet,
+            "is_non_prod_env": int(feats["is_non_prod_env"]),
+            "has_cve": int(feats["has_cve"]),
+            "has_payload_evidence": int(feats["has_payload_evidence"]),
+            "edit_distance_delta": feats["human_heavy_edit_ratio"],
+            "category": str(f_dict.get("category") or "General"),
+            "discovery_tool": str(f_dict.get("discovery_tool") or "Security Scanner"),
+        }
+
+    @staticmethod
     def label_from_signoff(record: SignoffRecord) -> Optional[int]:
         """
         Convert a Milestone 5 SignoffRecord into a supervised binary label.
@@ -258,6 +349,7 @@ class SupervisedFPClassifier:
             neg_count = n - pos_count
 
             if n < self.min_training_samples or pos_count == 0 or neg_count == 0:
+                self._sklearn_pipeline = None
                 self.model_version = "fp-coldstart-prior-v1"
                 self.used_cold_start_prior = True
                 self.bias = COLD_START_BIAS
@@ -288,6 +380,7 @@ class SupervisedFPClassifier:
                     reg_term = l2_reg * weights[f]
                     weights[f] -= learning_rate * ((grad_w[f] * inv_n) + reg_term)
 
+            self._sklearn_pipeline = None
             self.bias = round(bias, 6)
             self.weights = {f: round(w, 6) for f, w in weights.items() if abs(w) > 1e-6}
             self.used_cold_start_prior = False
@@ -295,6 +388,220 @@ class SupervisedFPClassifier:
             self.metrics = self._evaluate_samples(samples, pos_count, neg_count)
             self._save_model()
             return self.metrics
+
+    @staticmethod
+    def _build_sklearn_pipeline(cal_cv: int = 3) -> Tuple[Any, str]:
+        """Construct scikit-learn ColumnTransformer + calibrated XGBoost (or HistGB) pipeline."""
+        from sklearn.calibration import CalibratedClassifierCV
+        from sklearn.compose import ColumnTransformer
+        from sklearn.impute import SimpleImputer
+        from sklearn.pipeline import Pipeline
+        from sklearn.preprocessing import OneHotEncoder, StandardScaler
+
+        numeric_tf = Pipeline([
+            ("imputer", SimpleImputer(strategy="median")),
+            ("scaler", StandardScaler()),
+        ])
+        cat_tf = OneHotEncoder(handle_unknown="ignore", sparse_output=False)
+        preprocessor = ColumnTransformer([
+            ("num", numeric_tf, list(_NUMERIC_DF_COLUMNS)),
+            ("cat", cat_tf, list(_CATEGORICAL_DF_COLUMNS)),
+        ])
+
+        try:
+            from xgboost import XGBClassifier
+
+            base_est = XGBClassifier(
+                n_estimators=120,
+                max_depth=4,
+                learning_rate=0.08,
+                subsample=0.9,
+                colsample_bytree=0.9,
+                reg_lambda=1.5,
+                eval_metric="logloss",
+                random_state=42,
+            )
+            backend_name = "xgboost_calibrated"
+        except ImportError:
+            from sklearn.ensemble import HistGradientBoostingClassifier
+
+            base_est = HistGradientBoostingClassifier(
+                max_iter=120,
+                max_depth=4,
+                learning_rate=0.08,
+                random_state=42,
+            )
+            backend_name = "sklearn_histgb_calibrated"
+
+        calibrated = CalibratedClassifierCV(
+            estimator=base_est,
+            method="sigmoid",
+            cv=max(2, cal_cv),
+        )
+        pipeline = Pipeline([
+            ("prep", preprocessor),
+            ("clf", calibrated),
+        ])
+        return pipeline, backend_name
+
+    def train_from_dataframe(
+        self,
+        df: Any,
+        enforce_quality_gate: bool = True,
+        min_roc_auc: float = 0.80,
+        max_brier_score: float = 0.20,
+        n_splits: int = 5,
+    ) -> ClassifierMetrics:
+        """
+        Train calibrated XGBoost / scikit-learn pipeline using StratifiedGroupKFold
+        cross-validation, enforce deployment quality gates, and persist via joblib.
+        """
+        import numpy as np
+        import pandas as pd
+        from sklearn.metrics import (
+            accuracy_score,
+            brier_score_loss,
+            f1_score,
+            precision_score,
+            recall_score,
+            roc_auc_score,
+        )
+        from sklearn.model_selection import StratifiedGroupKFold
+
+        if not isinstance(df, pd.DataFrame):
+            df = pd.DataFrame(df)
+        if df.empty or "label" not in df.columns:
+            raise ValueError("Training DataFrame must be non-empty and contain a 'label' column.")
+
+        feature_cols = list(_NUMERIC_DF_COLUMNS) + list(_CATEGORICAL_DF_COLUMNS)
+        missing_cols = [c for c in feature_cols if c not in df.columns]
+        if missing_cols:
+            raise ValueError(f"Training DataFrame missing required columns: {missing_cols}")
+
+        X = df[feature_cols].copy()
+        y = df["label"].astype(int).to_numpy()
+        groups = (
+            df["group_key"].astype(str).to_numpy()
+            if "group_key" in df.columns
+            else np.arange(len(df)).astype(str)
+        )
+        weights_arr = (
+            df["sample_weight"].astype(float).to_numpy()
+            if "sample_weight" in df.columns
+            else np.ones(len(df), dtype=float)
+        )
+
+        pos_count = int((y == 1).sum())
+        neg_count = int((y == 0).sum())
+        unique_group_count = int(len(set(groups)))
+        if pos_count < 2 or neg_count < 2 or unique_group_count < 2:
+            raise ValueError("Need at least 2 samples per class and 2 unique groups for CV training.")
+
+        actual_splits = max(2, min(n_splits, pos_count, neg_count, unique_group_count))
+        sgkf = StratifiedGroupKFold(n_splits=actual_splits)
+        oof_probs = np.zeros(len(y), dtype=float)
+        backend_name = "xgboost_calibrated"
+
+        for train_idx, val_idx in sgkf.split(X, y, groups):
+            y_tr = y[train_idx]
+            min_tr_cls = min(int((y_tr == 0).sum()), int((y_tr == 1).sum()))
+            cal_cv = max(2, min(3, min_tr_cls))
+            fold_pipe, backend_name = self._build_sklearn_pipeline(cal_cv=cal_cv)
+            fold_pipe.fit(X.iloc[train_idx], y_tr, clf__sample_weight=weights_arr[train_idx])
+            oof_probs[val_idx] = fold_pipe.predict_proba(X.iloc[val_idx])[:, 1]
+
+        oof_preds = (oof_probs >= 0.5).astype(int)
+        acc = float(accuracy_score(y, oof_preds))
+        prec = float(precision_score(y, oof_preds, zero_division=0))
+        rec = float(recall_score(y, oof_preds, zero_division=0))
+        f1 = float(f1_score(y, oof_preds, zero_division=0))
+        brier = float(brier_score_loss(y, oof_probs))
+        auc = float(roc_auc_score(y, oof_probs))
+
+        if enforce_quality_gate and (auc < min_roc_auc or brier > max_brier_score):
+            raise ValueError(
+                f"Trained model failed quality gate (ROC-AUC={auc:.4f} < {min_roc_auc}, "
+                f"Brier={brier:.4f} > {max_brier_score}); keeping previous active model."
+            )
+
+        min_full_cls = min(pos_count, neg_count)
+        final_pipe, backend_name = self._build_sklearn_pipeline(cal_cv=max(2, min(3, min_full_cls)))
+        final_pipe.fit(X, y, clf__sample_weight=weights_arr)
+
+        # Extract normalized feature importances & class-correlation direction signs
+        feat_weights: Dict[str, float] = {}
+        try:
+            prep = final_pipe.named_steps["prep"]
+            clf = final_pipe.named_steps["clf"]
+            out_names = prep.get_feature_names_out()
+            imp_arrays = [
+                c.estimator.feature_importances_
+                for c in clf.calibrated_classifiers_
+                if hasattr(c.estimator, "feature_importances_")
+            ]
+            if imp_arrays:
+                mean_imp = np.mean(imp_arrays, axis=0)
+                grouped_imp: Dict[str, float] = {}
+                for raw_name, imp_val in zip(out_names, mean_imp):
+                    if raw_name.startswith("num__"):
+                        base = raw_name[5:]
+                    elif raw_name.startswith("cat__"):
+                        rest = raw_name[5:]
+                        base = "category" if rest.startswith("category_") else "discovery_tool"
+                    else:
+                        base = raw_name
+                    grouped_imp[base] = grouped_imp.get(base, 0.0) + float(imp_val)
+
+                # Assign signed direction by empirical correlation with label y
+                y_centered = y.astype(float) - float(y.mean())
+                for num_col in _NUMERIC_DF_COLUMNS:
+                    col_vals = X[num_col].fillna(0.0).astype(float).to_numpy()
+                    col_centered = col_vals - float(col_vals.mean())
+                    denom = float(np.linalg.norm(col_centered) * np.linalg.norm(y_centered))
+                    sign = 1.0 if denom > 0 and float(np.dot(col_centered, y_centered)) >= 0 else -1.0
+                    feat_weights[num_col] = round(sign * grouped_imp.get(num_col, 0.0), 4)
+                for cat_col in _CATEGORICAL_DF_COLUMNS:
+                    if cat_col in grouped_imp:
+                        feat_weights[cat_col] = round(grouped_imp[cat_col], 4)
+        except Exception as exc:
+            logger.warning(f"Could not extract XGBoost feature importances cleanly: {exc}")
+
+        metrics = ClassifierMetrics(
+            samples_total=int(len(y)),
+            positive_fp_count=pos_count,
+            negative_tp_count=neg_count,
+            accuracy=round(acc, 4),
+            precision=round(prec, 4),
+            recall=round(rec, 4),
+            f1_score=round(f1, 4),
+            brier_score=round(brier, 4),
+            roc_auc=round(auc, 4),
+            backend=backend_name,
+            trained_at=datetime.now(timezone.utc).isoformat(),
+        )
+
+        with self._lock:
+            self._save_joblib_pipeline(final_pipe)
+            self._sklearn_pipeline = final_pipe
+            self._sklearn_feature_directions = feat_weights
+            if feat_weights:
+                self.weights = feat_weights
+            self.used_cold_start_prior = False
+            self.model_version = f"fp-{backend_name}-v1"
+            self.metrics = metrics
+            self._save_model()
+            return metrics
+
+    def train_from_dataset_csv(
+        self,
+        csv_path: str,
+        enforce_quality_gate: bool = True,
+    ) -> ClassifierMetrics:
+        """Load built training CSV and fit calibrated scikit-learn / XGBoost pipeline."""
+        import pandas as pd
+
+        df = pd.read_csv(csv_path)
+        return self.train_from_dataframe(df, enforce_quality_gate=enforce_quality_gate)
 
     def _evaluate_samples(
         self,
@@ -400,13 +707,54 @@ class SupervisedFPClassifier:
         with self._lock:
             f_dict = _coerce_dict(finding)
             fid = str(f_dict.get("id") or "UNKNOWN")
-            feats = self.extract_features(
-                f_dict,
-                threat_intel=threat_intel,
-                prioritization=prioritization,
-                signoff=signoff,
-            )
-            prob = round(self._predict_prob(feats), 4)
+
+            contributions: List[FeatureContribution] = []
+            if self._sklearn_pipeline is not None:
+                import pandas as pd
+
+                tab_row = self.extract_tabular_row(
+                    f_dict,
+                    threat_intel=threat_intel,
+                    prioritization=prioritization,
+                    signoff=signoff,
+                )
+                row_df = pd.DataFrame([tab_row])
+                prob = round(float(self._sklearn_pipeline.predict_proba(row_df)[0][1]), 4)
+                for name in _NUMERIC_DF_COLUMNS:
+                    weight = float(self.weights.get(name, 0.0))
+                    val = float(tab_row[name])
+                    norm_val = (val / 10.0) if name == "cvss_score" else val
+                    contrib = weight * (norm_val if norm_val != 0.0 else -0.25)
+                    if abs(weight) > 1e-4:
+                        contributions.append(
+                            FeatureContribution(
+                                feature_name=name,
+                                feature_value=round(val, 4),
+                                weight=round(weight, 4),
+                                contribution=round(contrib, 4),
+                            )
+                        )
+            else:
+                feats = self.extract_features(
+                    f_dict,
+                    threat_intel=threat_intel,
+                    prioritization=prioritization,
+                    signoff=signoff,
+                )
+                prob = round(self._predict_prob(feats), 4)
+                for name, val in feats.items():
+                    weight = self.weights.get(name, 0.0)
+                    contrib = weight * val
+                    if abs(contrib) > 1e-4:
+                        contributions.append(
+                            FeatureContribution(
+                                feature_name=name,
+                                feature_value=round(val, 4),
+                                weight=round(weight, 4),
+                                contribution=round(contrib, 4),
+                            )
+                        )
+
             confidence = round(min(1.0, abs(prob - 0.5) * 2.0), 4)
 
             if prob >= 0.70:
@@ -419,19 +767,6 @@ class SupervisedFPClassifier:
                 label = "UNCERTAIN"
                 rec_action = "STANDARD_TRIAGE"
 
-            contributions: List[FeatureContribution] = []
-            for name, val in feats.items():
-                weight = self.weights.get(name, 0.0)
-                contrib = weight * val
-                if abs(contrib) > 1e-4:
-                    contributions.append(
-                        FeatureContribution(
-                            feature_name=name,
-                            feature_value=round(val, 4),
-                            weight=round(weight, 4),
-                            contribution=round(contrib, 4),
-                        )
-                    )
             contributions.sort(key=lambda c: abs(c.contribution), reverse=True)
 
             return FalsePositivePrediction(

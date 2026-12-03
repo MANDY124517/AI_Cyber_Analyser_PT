@@ -1,5 +1,6 @@
 """Milestone 6 Analytics Package: Supervised FP Classifier & Posture Drift Analytics."""
 
+from .dataset_builder import DatasetBuildSummary, build_training_dataset
 from .fp_classifier import SupervisedFPClassifier
 from .models import (
     ClassifierMetrics,
@@ -21,6 +22,8 @@ __all__ = [
     "DriftSnapshot",
     "MTTRBreakdown",
     "PostureDriftReport",
+    "DatasetBuildSummary",
+    "build_training_dataset",
     "SupervisedFPClassifier",
     "PostureDriftTracker",
     "AnalyticsPipeline",

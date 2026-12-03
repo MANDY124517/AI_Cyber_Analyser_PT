@@ -54,6 +54,8 @@ class ClassifierMetrics(BaseModel):
     recall: float = Field(0.0, ge=0.0, le=1.0)
     f1_score: float = Field(0.0, ge=0.0, le=1.0)
     brier_score: float = Field(0.0, ge=0.0, le=1.0, description="Mean squared probability calibration error")
+    roc_auc: Optional[float] = Field(None, ge=0.0, le=1.0, description="Cross-validated ROC-AUC score")
+    backend: str = Field("pure_python_logreg", description="Active classifier training backend")
     trained_at: str = Field(
         default_factory=lambda: datetime.now(timezone.utc).isoformat(),
         description="ISO 8601 timestamp of last model training",

@@ -180,6 +180,83 @@ class TestSupervisedFPClassifier(unittest.TestCase):
         self.assertGreater(fp_pred.false_positive_probability, 0.70)
         self.assertLess(tp_pred.false_positive_probability, 0.30)
 
+    def test_xgboost_calibrated_dataframe_training_quality_gate_and_joblib_parity(self) -> None:
+        import pandas as pd
+
+        rows = []
+        for idx in range(30):
+            rows.append({
+                "sample_id": f"TP-{idx}",
+                "group_key": f"GRP-TP-{idx // 2}",
+                "source": "threat_intel_cve",
+                "label": 0,
+                "sample_weight": 1.0,
+                "cvss_score": 8.5 + (idx % 3) * 0.4,
+                "epss_score": 0.65 + (idx % 4) * 0.08,
+                "epss_percentile": 0.95,
+                "cisa_kev_listed": 1,
+                "has_exploitdb_poc": 1,
+                "is_internet_facing": 1,
+                "is_non_prod_env": 0,
+                "has_cve": 1,
+                "has_payload_evidence": 1,
+                "edit_distance_delta": 0.0,
+                "category": "CVE",
+                "discovery_tool": "Trivy SCA",
+            })
+            rows.append({
+                "sample_id": f"FP-{idx}",
+                "group_key": f"GRP-FP-{idx // 2}",
+                "source": "threat_intel_cve",
+                "label": 1,
+                "sample_weight": 1.0,
+                "cvss_score": 3.0 + (idx % 3) * 0.4,
+                "epss_score": 0.002,
+                "epss_percentile": 0.08,
+                "cisa_kev_listed": 0,
+                "has_exploitdb_poc": 0,
+                "is_internet_facing": 0,
+                "is_non_prod_env": 1,
+                "has_cve": 0,
+                "has_payload_evidence": 0,
+                "edit_distance_delta": 0.6,
+                "category": "Informational",
+                "discovery_tool": "ZAP",
+            })
+
+        df = pd.DataFrame(rows)
+        metrics = self.clf.train_from_dataframe(df, enforce_quality_gate=True, n_splits=5)
+        self.assertEqual(metrics.backend, "xgboost_calibrated")
+        self.assertIsNotNone(metrics.roc_auc)
+        self.assertGreaterEqual(metrics.roc_auc, 0.80)
+        self.assertLessEqual(metrics.brier_score, 0.20)
+        self.assertTrue(os.path.exists(self.clf.joblib_path))
+
+        # Quality gate blocks uninformative random/noisy data from overwriting model
+        bad_df = df.copy()
+        bad_df["label"] = [i % 2 for i in range(len(bad_df))]
+        bad_df["group_key"] = [f"BAD-{i}" for i in range(len(bad_df))]
+        for col in ("cvss_score", "epss_score", "epss_percentile", "cisa_kev_listed", "has_exploitdb_poc", "is_internet_facing", "is_non_prod_env", "has_cve", "has_payload_evidence", "edit_distance_delta"):
+            bad_df[col] = 0
+        bad_df["category"] = "CVE"
+        bad_df["discovery_tool"] = "Scanner"
+        with self.assertRaises(ValueError):
+            self.clf.train_from_dataframe(bad_df, enforce_quality_gate=True, n_splits=5)
+
+        # Reloaded joblib model matches in-memory predictions within 1e-6
+        probe_finding = _make_sample_finding(
+            "PROBE-KEV", severity="CRITICAL", cvss=9.5, epss=0.90, kev=True, risk=92.0, env="production"
+        )
+        pred_mem = self.clf.predict_finding(
+            probe_finding["finding"], probe_finding["threat_intel"], probe_finding["prioritization"]
+        )
+        reloaded = SupervisedFPClassifier(model_path=self.model_path, joblib_path=self.clf.joblib_path)
+        pred_disk = reloaded.predict_finding(
+            probe_finding["finding"], probe_finding["threat_intel"], probe_finding["prioritization"]
+        )
+        self.assertAlmostEqual(pred_mem.false_positive_probability, pred_disk.false_positive_probability, delta=1e-6)
+        self.assertLess(pred_disk.false_positive_probability, 0.25)
+
 
 class TestPostureDriftTracker(unittest.TestCase):
     """Tests snapshot delta computation, drift classification, and Priority MTTR."""

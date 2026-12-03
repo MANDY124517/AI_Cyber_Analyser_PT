@@ -883,13 +883,20 @@ def cmd_fp_predict(args: argparse.Namespace) -> None:
     records = dispatch_service.list_records()
 
     if args.train:
-        metrics = analytics.train_classifier(
-            signoff_records=records,
-            findings_by_id={w.finding.id: w for w in wrapped},
-        )
+        try:
+            metrics = analytics.train_classifier(
+                signoff_records=records,
+                findings_by_id={w.finding.id: w for w in wrapped},
+                use_public_dataset=getattr(args, "use_dataset", False),
+            )
+        except ValueError as exc:
+            console.print(f"[bold red]✘ Model Training Rejected:[/] {escape_markup(str(exc))}")
+            sys.exit(1)
+        auc_part = f", roc_auc={metrics.roc_auc:.4f}" if metrics.roc_auc is not None else ""
         console.print(
             f"\n[bold cyan]Model Trained ({escape_markup(analytics.classifier.model_version)}):[/] "
-            f"samples={metrics.samples_total}, acc={metrics.accuracy:.2%}, f1={metrics.f1_score:.2f}, "
+            f"backend={escape_markup(metrics.backend)}, samples={metrics.samples_total}, "
+            f"acc={metrics.accuracy:.2%}, f1={metrics.f1_score:.2f}, brier={metrics.brier_score:.4f}{auc_part}, "
             f"cold_start={analytics.classifier.used_cold_start_prior}\n"
         )
 
@@ -1089,6 +1096,7 @@ def main() -> None:
     # fp-predict
     p_fp = subparsers.add_parser("fp-predict", help="Score findings with Milestone 6 Supervised False-Positive Classifier")
     p_fp.add_argument("--train", action="store_true", help="Train classifier on Milestone 5 sign-off history before predicting")
+    p_fp.add_argument("--use-dataset", action="store_true", help="Train calibrated XGBoost/sklearn model using data/training/ datasets")
     p_fp.set_defaults(func=cmd_fp_predict)
 
     # posture-drift

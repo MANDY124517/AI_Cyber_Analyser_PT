@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence
 
 from ai_advisory.dispatch.models import SignoffRecord
+from .dataset_builder import build_training_dataset
 from .fp_classifier import SupervisedFPClassifier
 from .models import (
     ClassifierMetrics,
@@ -31,8 +33,27 @@ class AnalyticsPipeline:
         self,
         signoff_records: Sequence[SignoffRecord],
         findings_by_id: Optional[Mapping[str, Any]] = None,
+        use_public_dataset: bool = False,
+        training_dir: Optional[str] = None,
+        enforce_quality_gate: bool = True,
     ) -> ClassifierMetrics:
-        """Train FP classifier from analyst sign-off decisions."""
+        """
+        Train FP classifier from analyst sign-off decisions, or combine downloaded public
+        datasets with sign-off overrides using calibrated XGBoost when requested.
+        """
+        if use_public_dataset:
+            root = Path(__file__).resolve().parent.parent.parent
+            t_dir = Path(training_dir) if training_dir else (root / "data" / "training")
+            df, _ = build_training_dataset(
+                training_dir=t_dir,
+                signoff_records=signoff_records,
+                findings_by_id=dict(findings_by_id or {}),
+            )
+            return self.classifier.train_from_dataframe(
+                df,
+                enforce_quality_gate=enforce_quality_gate,
+            )
+
         return self.classifier.train_from_signoffs(
             signoff_records=signoff_records,
             findings_by_id=findings_by_id,

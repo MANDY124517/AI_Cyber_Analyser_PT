@@ -940,6 +940,12 @@ class FPPredictRequest(BaseModel):
     finding_ids: Optional[List[str]] = None
 
 
+class FPTrainRequest(BaseModel):
+    """Optional training mode payload for supervised FP model fitting."""
+
+    use_public_dataset: bool = False
+
+
 class SnapshotCreateRequest(BaseModel):
     """Optional label payload for capturing a posture snapshot."""
 
@@ -953,14 +959,21 @@ async def get_fp_classifier_status() -> ClassifierStatus:
 
 
 @api_router.post("/api/analytics/fp-classifier/train", response_model=ClassifierMetrics)
-async def train_fp_classifier() -> ClassifierMetrics:
-    """Train the supervised false-positive classifier from Milestone 5 analyst sign-off history."""
+async def train_fp_classifier(
+    req: Optional[FPTrainRequest] = Body(None),
+) -> ClassifierMetrics:
+    """Train the supervised false-positive classifier from Milestone 5 sign-off history and optional public datasets."""
     _populate_default_signoff_items()
     records = dispatch_service.list_records()
-    return analytics_pipeline.train_classifier(
-        signoff_records=records,
-        findings_by_id=state,
-    )
+    use_public = bool(req.use_public_dataset) if req else False
+    try:
+        return analytics_pipeline.train_classifier(
+            signoff_records=records,
+            findings_by_id=state,
+            use_public_dataset=use_public,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
 
 @api_router.post("/api/analytics/fp-classifier/predict", response_model=Dict[str, Any])

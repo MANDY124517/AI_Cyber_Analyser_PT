@@ -9,6 +9,16 @@ description = "Automated AI cybersecurity triage, deterministic grounding, and a
 readme = "README.md"
 requires-python = ">=3.11"
 
+[project.optional-dependencies]
+ml = [
+    "scikit-learn==1.9.1",
+    "xgboost==3.4.1",
+    "pandas==3.1.2",
+    "joblib==1.6.0",
+    "numpy==2.5.5",
+    "scipy==1.18.1",
+]
+
 [tool.pytest.ini_options]
 minversion = "8.0"
 testpaths = [
