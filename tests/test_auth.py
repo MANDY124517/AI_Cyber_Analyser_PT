@@ -139,7 +139,9 @@ def test_email_otp_session_lifecycle_single_use_and_logout(monkeypatch) -> None:
 def test_email_otp_lockout_after_failed_attempts(monkeypatch) -> None:
     """Exceeding max verification attempts invalidates the active challenge."""
     otp_manager.clear_state()
+    monkeypatch.setenv("ENV", "production")
     monkeypatch.delenv("AUTH_ALLOWED_EMAILS", raising=False)
+    monkeypatch.delenv("AUTH_REQUIRE_ALLOWLIST", raising=False)
     monkeypatch.setenv("AUTH_OTP_MAX_ATTEMPTS", "2")
     monkeypatch.setenv("AUTH_OTP_COOLDOWN_SECONDS", "0")
 

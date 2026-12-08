@@ -114,12 +114,13 @@ def _normalize_email(email: str) -> str:
 
 
 def _get_allowed_emails() -> Optional[Set[str]]:
-    """Return configured allowlisted emails, or None if open in local dev mode."""
+    """Return configured allowlisted emails, or None unless an allowlist is explicitly required."""
     raw = os.getenv("AUTH_ALLOWED_EMAILS", "").strip()
     if raw:
         allowed = {entry.strip().lower() for entry in raw.split(",") if entry.strip()}
         return allowed if allowed else set()
-    if os.getenv("ENV", "development").strip().lower() == "production":
+    require_allowlist = os.getenv("AUTH_REQUIRE_ALLOWLIST", "false").strip().lower() in {"1", "true", "yes"}
+    if require_allowlist:
         return set()
     return None
 

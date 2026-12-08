@@ -15,9 +15,11 @@ import json
 import os
 import re
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
+from typing import TYPE_CHECKING, Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
-import pandas as pd
+if TYPE_CHECKING:
+    import pandas as pd
+
 from pydantic import BaseModel, Field
 
 from ai_advisory.analytics.fp_classifier import SupervisedFPClassifier, _unpack_item
@@ -422,6 +424,13 @@ def build_training_dataset(
     OWASP Benchmark cases are included automatically for non-CVE AppSec coverage.
     """
     training_dir = Path(training_dir)
+    try:
+        import pandas as pd
+    except ImportError as exc:
+        raise RuntimeError(
+            "pandas is required to build ML training datasets. "
+            "Install requirements-ml.txt or rebuild with INSTALL_ML=true."
+        ) from exc
     out_csv = output_csv or (training_dir / "fp_training_dataset.csv")
     out_csv.parent.mkdir(parents=True, exist_ok=True)
 
