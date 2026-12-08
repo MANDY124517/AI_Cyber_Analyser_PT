@@ -10,9 +10,14 @@ services:
     environment:
       - PORT=8000
       - HOST=0.0.0.0
+      - ENV=${ENV:-production}
+      - API_AUTH_TOKEN=${API_AUTH_TOKEN:?API_AUTH_TOKEN must be set}
+      - SESSION_SIGNING_SECRET=${SESSION_SIGNING_SECRET:-}
+      - AUTH_ALLOWED_EMAILS=${AUTH_ALLOWED_EMAILS:-}
+      - RESEND_API_KEY=${RESEND_API_KEY:-}
       - LLM_PROVIDER=ollama
       - USE_OLLAMA=true
-      - OLLAMA_MODEL=hermes3:3b
+      - OLLAMA_MODEL=${OLLAMA_MODEL:-qwen2.5:7b}
       - ALLOW_MOCK_FALLBACK=false
     volumes:
       - ollama_models:/root/.ollama

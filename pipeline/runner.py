@@ -1,9 +1,12 @@
 """Pipeline orchestrator for ingesting findings, AI analysis, threat intel, next-check suggestions, and report exports."""
 
+import html as html_lib
 import json
 import os
+import re
 import sys
 import asyncio
+from pathlib import Path
 from typing import List, Dict, Any, Optional, Tuple
 from datetime import datetime
 
@@ -112,11 +115,18 @@ class FindingsPipelineRunner:
 
         # Ensure executive summary is executive-grade and does not leak raw code/telemetry
         exec_text = analysis.executive_summary or ""
+        looks_like_code = bool(
+            re.search(
+                r"(^\s*(?:public\s+(?:class|interface|void)|class\s+\w+\s*[:{]|def\s+\w+\s*\(|function\s+\w+\s*\(|import\s+[\w.]+;)|```|;\s*$)",
+                exec_text,
+                re.MULTILINE,
+            )
+        )
         is_corrupted = (
             not exec_text
             or "Security analysis generated:" in exec_text
             or "Automated security triage identified vulnerability" in exec_text
-            or any(t in exec_text for t in ["public ", "class ", "def ", "function ", "import ", "Invoice ", "return "])
+            or looks_like_code
         )
         if is_corrupted:
             intel_obj = ThreatIntelData.model_validate(intel_dict)
@@ -260,12 +270,29 @@ class FindingsPipelineRunner:
             findings=enriched
         )
 
-    def export_json(self, report: BatchReport, filepath: str = "report_output.json") -> str:
-        """Export report as structured JSON."""
+    def export_json(
+        self,
+        report: BatchReport,
+        filepath: str = "report_output.json",
+        base_dir: Optional[str] = None,
+    ) -> str:
+        """Export report as structured JSON with boundary/traversal validation."""
+        if not filepath or "\x00" in filepath:
+            raise ValueError("Invalid export file path.")
+        raw_path = Path(filepath)
+        if not raw_path.is_absolute() and ".." in raw_path.parts:
+            raise ValueError(f"Relative parent traversal is not permitted in export path: {filepath}")
+        resolved = raw_path.resolve()
+        if base_dir is not None:
+            allowed_root = Path(base_dir).resolve()
+            if not resolved.is_relative_to(allowed_root):
+                raise ValueError(f"Export path '{filepath}' escapes allowed base directory '{allowed_root}'.")
+        if resolved.parent:
+            resolved.parent.mkdir(parents=True, exist_ok=True)
         data = report.model_dump(mode="json")
-        with open(filepath, "w", encoding="utf-8") as f:
+        with open(resolved, "w", encoding="utf-8") as f:
             json.dump(data, f, indent=2)
-        return filepath
+        return str(resolved) if base_dir is not None else filepath
 
     def export_markdown(self, report: BatchReport) -> str:
         """Export report in comprehensive Markdown format."""
@@ -343,21 +370,24 @@ class FindingsPipelineRunner:
         return "\n".join(lines)
 
     def export_html(self, report: BatchReport) -> str:
-        """Generate a sleek, standalone HTML report."""
+        """Generate a sleek, standalone HTML report with all dynamic strings escaped."""
+        def _esc(val: Any) -> str:
+            return html_lib.escape(str(val if val is not None else ""), quote=True)
+
         m = report.metrics
         cards_html = ""
 
         for item in report.findings:
             f = item.finding
             a = item.analysis
-            sev_class = f.severity.lower()
+            sev_class = _esc(f.severity.lower())
 
             code_block = ""
             if a and a.recommended_remediation.code_sample_patch:
                 code_block = f"""
                 <div class="code-box">
                     <div class="code-title">Remediation Patch / Config</div>
-                    <pre><code>{a.recommended_remediation.code_sample_patch.replace('<', '&lt;').replace('>', '&gt;')}</code></pre>
+                    <pre><code>{_esc(a.recommended_remediation.code_sample_patch)}</code></pre>
                 </div>
                 """
 
@@ -365,29 +395,29 @@ class FindingsPipelineRunner:
             if a:
                 analysis_body = f"""
                 <div class="exec-card">
-                    <strong>Executive Summary:</strong> {a.executive_summary}
+                    <strong>Executive Summary:</strong> {_esc(a.executive_summary)}
                 </div>
                 <div class="grid-2">
                     <div>
                         <h4>Technical Explanation</h4>
-                        <p>{a.explanation}</p>
+                        <p>{_esc(a.explanation)}</p>
                         <h4>Evidence Interpretation</h4>
-                        <p>{a.evidence_interpretation}</p>
+                        <p>{_esc(a.evidence_interpretation)}</p>
                     </div>
                     <div>
                         <h4>Developer Guidance</h4>
-                        <p>{a.developer_oriented_explanation}</p>
+                        <p>{_esc(a.developer_oriented_explanation)}</p>
                         <h4>Impact Breakdown</h4>
-                        <p><strong>Technical:</strong> {a.impact.technical_impact}</p>
-                        <p><strong>Business:</strong> {a.impact.business_impact}</p>
+                        <p><strong>Technical:</strong> {_esc(a.impact.technical_impact)}</p>
+                        <p><strong>Business:</strong> {_esc(a.impact.business_impact)}</p>
                     </div>
                 </div>
                 <div class="remediation-section">
                     <h4>Remediation Plan</h4>
-                    <p><strong>Immediate:</strong> {a.recommended_remediation.immediate_mitigation}</p>
-                    <p><strong>Permanent:</strong> {a.recommended_remediation.permanent_fix}</p>
+                    <p><strong>Immediate:</strong> {_esc(a.recommended_remediation.immediate_mitigation)}</p>
+                    <p><strong>Permanent:</strong> {_esc(a.recommended_remediation.permanent_fix)}</p>
                     {code_block}
-                    <p><strong>Verification:</strong> {a.recommended_remediation.verification_steps}</p>
+                    <p><strong>Verification:</strong> {_esc(a.recommended_remediation.verification_steps)}</p>
                 </div>
                 """
 
@@ -395,20 +425,20 @@ class FindingsPipelineRunner:
             <div class="finding-card border-{sev_class}">
                 <div class="card-header">
                     <div>
-                        <span class="badge badge-{sev_class}">{f.severity}</span>
-                        <span class="badge badge-cat">{f.category}</span>
-                        <span class="badge badge-id">{f.id}</span>
-                        {f'<span class="badge badge-cve">{f.cve_id}</span>' if f.cve_id else ''}
+                        <span class="badge badge-{sev_class}">{_esc(f.severity)}</span>
+                        <span class="badge badge-cat">{_esc(f.category)}</span>
+                        <span class="badge badge-id">{_esc(f.id)}</span>
+                        {f'<span class="badge badge-cve">{_esc(f.cve_id)}</span>' if f.cve_id else ''}
                     </div>
                     <div class="conf-badge">
                         Confidence: <strong>{int(a.confidence_score * 100) if a else 0}%</strong>
                     </div>
                 </div>
-                <h3 class="finding-title">{f.title}</h3>
+                <h3 class="finding-title">{_esc(f.title)}</h3>
                 <div class="finding-meta">
-                    <span><strong>Asset:</strong> {f.asset}</span>
-                    <span><strong>Endpoint:</strong> {f.endpoint or f.component or 'N/A'}</span>
-                    <span><strong>Priority:</strong> {a.suggested_priority.display_name if a else 'Pending'}</span>
+                    <span><strong>Asset:</strong> {_esc(f.asset)}</span>
+                    <span><strong>Endpoint:</strong> {_esc(f.endpoint or f.component or 'N/A')}</span>
+                    <span><strong>Priority:</strong> {_esc(a.suggested_priority.display_name if a else 'Pending')}</span>
                 </div>
                 {analysis_body}
             </div>
@@ -419,7 +449,7 @@ class FindingsPipelineRunner:
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>{report.report_title}</title>
+    <title>{_esc(report.report_title)}</title>
     <style>
         :root {{
             --bg: #090d14;
@@ -485,8 +515,8 @@ class FindingsPipelineRunner:
 <body>
     <div class="container">
         <div class="header">
-            <h1>{report.report_title}</h1>
-            <p style="color: var(--text-muted); font-size: 12px;">Generated: {report.generated_at} &bull; Security Operations Report</p>
+            <h1>{_esc(report.report_title)}</h1>
+            <p style="color: var(--text-muted); font-size: 12px;">Generated: {_esc(report.generated_at)} &bull; Security Operations Report</p>
         </div>
         
         <div class="kpi-grid">

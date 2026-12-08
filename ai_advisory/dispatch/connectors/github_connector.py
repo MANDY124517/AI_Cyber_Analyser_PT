@@ -7,6 +7,7 @@ from __future__ import annotations
 import base64
 import os
 import re
+import uuid
 import logging
 from typing import Any, Dict, Optional
 from datetime import datetime, timezone
@@ -89,13 +90,31 @@ class GitHubDispatchConnector(BaseDispatchConnector):
         slug = self._slugify(record.title)
         return f"remediation/{self._slugify(anchor, max_len=24)}-{slug}"
 
+    @staticmethod
+    def _sanitize_title(raw_title: str, max_len: int = 240) -> str:
+        """Strip embedded newlines/control chars and enforce GitHub title length limits."""
+        single_line = re.sub(r"[\r\n\t\x00-\x1f]+", " ", raw_title or "").strip()
+        single_line = re.sub(r"\s{2,}", " ", single_line)
+        if len(single_line) <= max_len:
+            return single_line
+        return single_line[: max_len - 3].rstrip() + "..."
+
     def _resolve_file_path(self, record: SignoffRecord, override: Optional[str] = None) -> str:
-        """Determine target repository file path for the PR patch/advisory commit."""
+        """Determine safe target repository file path without overwriting arbitrary source files with Markdown."""
+        candidate: Optional[str] = None
         if override and override.strip():
-            return override.strip().lstrip("/")
-        meta = record.context_metadata or {}
-        if isinstance(meta.get("file_path"), str) and meta["file_path"].strip():
-            return meta["file_path"].strip().lstrip("/")
+            candidate = override.strip().lstrip("/")
+        else:
+            meta = record.context_metadata or {}
+            if isinstance(meta.get("file_path"), str) and meta["file_path"].strip():
+                candidate = meta["file_path"].strip().lstrip("/")
+
+        if candidate:
+            lower = candidate.lower()
+            if lower.endswith((".patch", ".diff", ".md", ".markdown", ".txt")):
+                return candidate
+            return f"{candidate}.remediation.md"
+
         return f"security-remediations/{self._slugify(record.item_id, max_len=32)}.md"
 
     def _build_patch_file_content(self, record: SignoffRecord, file_path: str) -> str:
@@ -171,7 +190,7 @@ class GitHubDispatchConnector(BaseDispatchConnector):
     ) -> DispatchReceipt:
         """Dispatch as a GitHub Issue."""
         body_md = self._build_issue_body(record)
-        title = f"[{record.severity}] {record.title} ({record.item_id})"
+        title = self._sanitize_title(f"[{record.severity}] {record.title} ({record.item_id})")
 
         payload = {
             "title": title,
@@ -251,7 +270,9 @@ class GitHubDispatchConnector(BaseDispatchConnector):
         resolved_branch = self._build_branch_name(record, override=branch_name)
         resolved_file = self._resolve_file_path(record, override=file_path)
         file_content = self._build_patch_file_content(record, resolved_file)
-        pr_title = f"[{record.severity}] Security Remediation: {record.title} ({record.item_id})"
+        pr_title = self._sanitize_title(
+            f"[{record.severity}] Security Remediation: {record.title} ({record.item_id})"
+        )
         commit_message = f"security({record.item_id}): apply approved remediation for {record.title}"
         pr_body = self._build_pr_body(record, resolved_branch, resolved_base, resolved_file)
 
@@ -301,6 +322,7 @@ class GitHubDispatchConnector(BaseDispatchConnector):
             "X-GitHub-Api-Version": "2022-11-28",
         }
 
+        created_branch: Optional[str] = None
         try:
             with httpx.Client(timeout=20.0) as client:
                 # 1. Resolve base branch if caller did not specify one explicitly
@@ -318,14 +340,14 @@ class GitHubDispatchConnector(BaseDispatchConnector):
                 ref_resp.raise_for_status()
                 base_sha = ref_resp.json()["object"]["sha"]
 
-                # 3. Create remediation branch (fallback to timestamped suffix if ref exists)
+                # 3. Create remediation branch (fallback to unique hex suffix if ref exists)
                 create_ref_resp = client.post(
                     f"{self.api_base_url}/repos/{repo}/git/refs",
                     json={"ref": f"refs/heads/{resolved_branch}", "sha": base_sha},
                     headers=headers,
                 )
                 if create_ref_resp.status_code == 422:
-                    resolved_branch = f"{resolved_branch}-{int(datetime.now(timezone.utc).timestamp())}"
+                    resolved_branch = f"{resolved_branch}-{uuid.uuid4().hex[:6]}"
                     pr_payload["head"] = resolved_branch
                     create_ref_resp = client.post(
                         f"{self.api_base_url}/repos/{repo}/git/refs",
@@ -333,6 +355,7 @@ class GitHubDispatchConnector(BaseDispatchConnector):
                         headers=headers,
                     )
                 create_ref_resp.raise_for_status()
+                created_branch = resolved_branch
 
                 # 4. Commit remediation/patch file onto the new branch
                 contents_url = f"{self.api_base_url}/repos/{repo}/contents/{resolved_file}"
@@ -380,6 +403,15 @@ class GitHubDispatchConnector(BaseDispatchConnector):
                     }
                 )
         except Exception as e:
+            if created_branch:
+                try:
+                    with httpx.Client(timeout=10.0) as cleanup_client:
+                        cleanup_client.delete(
+                            f"{self.api_base_url}/repos/{repo}/git/refs/heads/{created_branch}",
+                            headers=headers,
+                        )
+                except Exception as cleanup_err:
+                    logger.warning(f"Failed to clean up orphan branch '{created_branch}': {cleanup_err}")
             logger.error(f"Failed to dispatch GitHub PR: {e}")
             raise RuntimeError(f"GitHub PR dispatch failed: {e}") from e
 

@@ -1185,9 +1185,12 @@ function renderFindingsList() {
     }
 
     if (filtered.length === 0) {
+        const emptyMsg = allFindings.length === 0
+            ? 'No findings loaded. Use Actions &rarr; Import JSON or Custom finding to start.'
+            : 'No findings match the applied filter criteria.';
         findingsListEl.innerHTML = `
             <div style="padding: 24px 16px; color: var(--text-muted); font-size: 11.5px; text-align: center;">
-                No findings match the applied filter criteria.
+                ${emptyMsg}
             </div>
         `;
         return;
@@ -1482,9 +1485,18 @@ function formatText(str) {
     return s;
 }
 
-function escapeHtml(str) {
-    if (!str) return '';
-    return str.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+function escapeHtml(text) {
+    if (text === null || text === undefined) return '';
+    return String(text)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#039;');
+}
+
+function escapeFormattedHtml(str) {
+    return escapeHtml(formatText(str));
 }
 
 // ============================================================================
@@ -1567,12 +1579,12 @@ function renderCorrelationModal(report) {
         card.innerHTML = `
             <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 8px;">
                 <div>
-                    <span style="font-family: var(--font-mono); font-size: 12px; color: var(--text-muted); margin-right: 6px;">[${cl.cluster_id}]</span>
+                    <span style="font-family: var(--font-mono); font-size: 12px; color: var(--text-muted); margin-right: 6px;">[${escapeHtml(cl.cluster_id)}]</span>
                     <span style="font-weight: 500; color: var(--text-primary); font-size: 13px;">${escapeHtml(cl.title)}</span>
                 </div>
                 <div style="display: flex; gap: 6px; align-items: center;">
-                    <span class="badge ${sevBadgeClass}">${cl.max_severity}</span>
-                    <span class="badge badge-info">${cl.root_cause_type.replace(/_/g, ' ')}</span>
+                    <span class="badge ${escapeHtml(sevBadgeClass)}">${escapeHtml(cl.max_severity)}</span>
+                    <span class="badge badge-info">${escapeHtml((cl.root_cause_type || '').replace(/_/g, ' '))}</span>
                 </div>
             </div>
             <div style="display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 2px;">
@@ -1778,9 +1790,9 @@ function renderAttackPathsModal(report) {
                 <span class="icon" style="width: 14px; height: 14px;">
                     <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"></circle><line x1="22" y1="12" x2="18" y2="12"></line><line x1="6" y1="12" x2="2" y2="12"></line><line x1="12" y1="6" x2="12" y2="2"></line><line x1="12" y1="22" x2="12" y2="18"></line></svg>
                 </span>
-                Deterministic Choke Point: ${p.choke_point_finding_id} on ${p.choke_point_asset}
+                Deterministic Choke Point: ${escapeHtml(p.choke_point_finding_id)} on ${escapeHtml(p.choke_point_asset)}
             </div>
-            <div class="choke-point-desc">${formatText(p.choke_point_rationale)}</div>
+            <div class="choke-point-desc">${escapeFormattedHtml(p.choke_point_rationale)}</div>
         `;
         card.appendChild(chokeBox);
 
@@ -1794,10 +1806,10 @@ function renderAttackPathsModal(report) {
             pill.className = `hop-step-pill ${isChoke ? 'is-choke' : ''}`;
             pill.title = `Click to inspect ${h.finding_id} on ${h.asset}`;
             pill.innerHTML = `
-                <span class="hop-number">#${h.step_number}</span>
-                <span class="hop-fid">${h.finding_id}</span>
-                <span class="hop-stage-badge">${h.stage}</span>
-                <span style="font-size: 10px; color: var(--text-muted); font-family: var(--font-mono);">${h.mitre_technique_id}</span>
+                <span class="hop-number">#${escapeHtml(h.step_number)}</span>
+                <span class="hop-fid">${escapeHtml(h.finding_id)}</span>
+                <span class="hop-stage-badge">${escapeHtml(h.stage)}</span>
+                <span style="font-size: 10px; color: var(--text-muted); font-family: var(--font-mono);">${escapeHtml(h.mitre_technique_id)}</span>
             `;
             pill.addEventListener('click', () => {
                 if (attackPathsModal) closeModal(attackPathsModal);
@@ -1821,7 +1833,7 @@ function renderAttackPathsModal(report) {
 
             const scenarioP = document.createElement('p');
             scenarioP.className = 'narrative-scenario';
-            scenarioP.innerHTML = `<strong>Adversary Scenario:</strong> ${formatText(p.narrative.executive_scenario)}`;
+            scenarioP.innerHTML = `<strong>Adversary Scenario:</strong> ${escapeFormattedHtml(p.narrative.executive_scenario)}`;
             narrBox.appendChild(scenarioP);
 
             if (p.narrative.step_by_step_walkthrough && p.narrative.step_by_step_walkthrough.length > 0) {
@@ -1899,13 +1911,13 @@ async function updateFindingAttackPathTab(findingId) {
 
         item.innerHTML = `
             <div style="display: flex; justify-content: space-between; align-items: center;">
-                <span style="font-family: var(--font-mono); font-size: 11px; font-weight: 600; color: var(--accent);">${p.path_id}</span>
+                <span style="font-family: var(--font-mono); font-size: 11px; font-weight: 600; color: var(--accent);">${escapeHtml(p.path_id)}</span>
                 ${roleBadge}
             </div>
-            <div style="font-size: 12.5px; font-weight: 500; color: var(--text-primary);">${p.title}</div>
-            <div style="font-size: 11px; color: var(--text-muted);">Target: <span style="font-family: var(--font-mono); color: var(--text-secondary);">${p.target_crown_jewel}</span></div>
+            <div style="font-size: 12.5px; font-weight: 500; color: var(--text-primary);">${escapeHtml(p.title)}</div>
+            <div style="font-size: 11px; color: var(--text-muted);">Target: <span style="font-family: var(--font-mono); color: var(--text-secondary);">${escapeHtml(p.target_crown_jewel)}</span></div>
             <div style="font-size: 11px; color: var(--text-secondary); background: var(--surface-deep); padding: 6px 8px; border-radius: 4px; border-left: 2px solid ${isChoke ? 'var(--sev-crit-text)' : 'var(--accent)'};">
-                ${isChoke ? '<strong>Severing this finding permanently breaks the entire attack chain!</strong> ' : ''}${formatText(p.choke_point_rationale)}
+                ${isChoke ? '<strong>Severing this finding permanently breaks the entire attack chain!</strong> ' : ''}${escapeFormattedHtml(p.choke_point_rationale)}
             </div>
         `;
 
@@ -1992,23 +2004,23 @@ function createNextCheckCard(s) {
         : '<span class="nc-badge nc-badge-safe">NO AUTH REQ</span>';
 
     const mitreTag = s.mitre_technique_id
-        ? `<span class="nc-badge nc-badge-type">${s.mitre_technique_id}</span>`
+        ? `<span class="nc-badge nc-badge-type">${escapeHtml(s.mitre_technique_id)}</span>`
         : '';
 
     card.innerHTML = `
         <div class="nc-card-header">
             <div class="nc-title-block">
-                <span class="nc-check-id">${s.check_id} &bull; ${s.recommended_tool}</span>
-                <span class="nc-check-title">${s.title}</span>
+                <span class="nc-check-id">${escapeHtml(s.check_id)} &bull; ${escapeHtml(s.recommended_tool)}</span>
+                <span class="nc-check-title">${escapeHtml(s.title)}</span>
             </div>
             <div class="nc-badges-row">
                 <span class="nc-badge ${safetyClass}">${safetyLabel}</span>
                 ${authBadge}
-                <span class="nc-badge nc-badge-type">${s.test_type}</span>
+                <span class="nc-badge nc-badge-type">${escapeHtml(s.test_type)}</span>
                 ${mitreTag}
             </div>
         </div>
-        <div class="nc-rationale-text">${formatText(s.rationale)}</div>
+        <div class="nc-rationale-text">${escapeFormattedHtml(s.rationale)}</div>
         <div class="nc-command-container">
             <code class="nc-command-text">${escapeHtml(s.command_template)}</code>
             <button class="nc-copy-btn" title="Copy command to clipboard">
@@ -2019,11 +2031,11 @@ function createNextCheckCard(s) {
         <div class="nc-indicators-grid">
             <div class="nc-indicator-box nc-indicator-pos">
                 <span class="nc-indicator-label">EXPECTED POSITIVE SIGNAL (CONFIRMS RISK):</span>
-                <span>${formatText(s.expected_positive_indicator)}</span>
+                <span>${escapeFormattedHtml(s.expected_positive_indicator)}</span>
             </div>
             <div class="nc-indicator-box nc-indicator-neg">
                 <span class="nc-indicator-label">EXPECTED NEGATIVE SIGNAL (DEFENSE WORKING):</span>
-                <span>${formatText(s.expected_negative_indicator)}</span>
+                <span>${escapeFormattedHtml(s.expected_negative_indicator)}</span>
             </div>
         </div>
     `;
@@ -2044,16 +2056,6 @@ function createNextCheckCard(s) {
     return card;
 }
 
-function escapeHtml(text) {
-    if (!text) return '';
-    return String(text)
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;')
-        .replace(/'/g, '&#039;');
-}
-
 async function fetchBatchNextChecks(safeOnly = false) {
     if (!nextChecksContainer) return;
     nextChecksContainer.innerHTML = '<p style="color: var(--text-muted); font-size: 12px;">Compiling global verification playbook across all findings...</p>';
@@ -2072,7 +2074,7 @@ async function fetchBatchNextChecks(safeOnly = false) {
         renderNextChecksModal(report);
     } catch (e) {
         console.error(e);
-        nextChecksContainer.innerHTML = `<p style="color: var(--status-critical-text); font-size: 12px;">Failed to compile next-check playbooks: ${e.message}</p>`;
+        nextChecksContainer.innerHTML = `<p style="color: var(--status-critical-text); font-size: 12px;">Failed to compile next-check playbooks: ${escapeHtml(e.message)}</p>`;
     } finally {
         if (btnRunBatchNcText) btnRunBatchNcText.textContent = 'Refresh playbooks';
     }
@@ -2096,15 +2098,15 @@ function renderNextChecksModal(report) {
         groupEl.innerHTML = `
             <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--hairline); padding-bottom: 8px;">
                 <div>
-                    <span style="font-family: var(--font-mono); font-size: 11px; font-weight: 600; color: var(--accent);">${p.finding_id}</span>
-                    <span style="font-weight: 500; font-size: 13px; color: var(--text-primary); margin-left: 8px;">${p.finding_title}</span>
+                    <span style="font-family: var(--font-mono); font-size: 11px; font-weight: 600; color: var(--accent);">${escapeHtml(p.finding_id)}</span>
+                    <span style="font-weight: 500; font-size: 13px; color: var(--text-primary); margin-left: 8px;">${escapeHtml(p.finding_title)}</span>
                 </div>
                 <div style="display: flex; gap: 6px;">
-                    <span class="badge badge-${p.finding_severity.toLowerCase()}">${p.finding_severity}</span>
-                    <span style="font-family: var(--font-mono); font-size: 11px; color: var(--text-muted);">${p.asset}</span>
+                    <span class="badge badge-${escapeHtml((p.finding_severity || '').toLowerCase())}">${escapeHtml(p.finding_severity)}</span>
+                    <span style="font-family: var(--font-mono); font-size: 11px; color: var(--text-muted);">${escapeHtml(p.asset)}</span>
                 </div>
             </div>
-            <div style="font-size: 11.5px; color: var(--text-secondary); line-height: 1.4;">${formatText(p.executive_rationale)}</div>
+            <div style="font-size: 11.5px; color: var(--text-secondary); line-height: 1.4;">${escapeFormattedHtml(p.executive_rationale)}</div>
             <div class="checks-list" style="display: flex; flex-direction: column; gap: 8px;"></div>
         `;
 

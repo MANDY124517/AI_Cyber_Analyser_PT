@@ -7,8 +7,8 @@ and establishes clear trust boundaries.
 """
 
 from __future__ import annotations
+import ipaddress
 import re
-import html
 from typing import Dict, Any, List, Union, Tuple, Optional
 from pydantic import ValidationError
 
@@ -166,12 +166,16 @@ class SecurityEngineNormalizer:
         ports = cls.extract_ports_and_services(finding, evidence_dict)
         technologies = cls.extract_technologies(finding, evidence_dict)
 
-        # Detect IP addresses in asset or evidence
+        # Detect and validate IPv4 addresses in asset or evidence
         ip_list: List[str] = []
         ip_matches = re.findall(r"\b(?:\d{1,3}\.){3}\d{1,3}\b", f"{finding.asset} {str(evidence_dict)}")
-        for ip in ip_matches:
-            if ip not in ip_list:
-                ip_list.append(ip)
+        for candidate in ip_matches:
+            try:
+                normalized_ip = str(ipaddress.IPv4Address(candidate))
+                if normalized_ip not in ip_list:
+                    ip_list.append(normalized_ip)
+            except ipaddress.AddressValueError:
+                continue
 
         target = TargetAsset(
             type="host" if ("." in finding.asset or ip_list) else "service",

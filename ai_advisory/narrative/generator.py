@@ -36,7 +36,6 @@ class NarrativeGenerator:
         """Attempt to load API keys and endpoints from .env files."""
         candidates = [
             env_path,
-            Path(__file__).resolve().parent.parent.parent / "Security" / ".env",
             Path(__file__).resolve().parent.parent.parent / ".env",
         ]
         for p in candidates:

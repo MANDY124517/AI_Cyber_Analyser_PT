@@ -81,8 +81,8 @@ def run_cli() -> None:
         if default_sample.exists():
             target_file = str(default_sample)
         else:
-            sec_sample = Path(__file__).resolve().parent.parent / "Security" / "data" / "findings.json"
-            target_file = str(sec_sample)
+            root_sample = Path(__file__).resolve().parent.parent / "data" / "findings.json"
+            target_file = str(root_sample)
 
     print(f"\n================================================================================")
     print(f"🛡️  AI ADVISORY: LIVE THREAT INTEL & RISK PRIORITIZATION ENGINE")
@@ -124,7 +124,7 @@ def run_cli() -> None:
     print("\n" + "=" * 80)
 
     # Verbose Narratives
-    if args.verbose or True:  # Default display sample narrative
+    if args.verbose:
         print("\n📢 EXECUTIVE ADVISORY NARRATIVE HIGHLIGHTS:")
         print("=" * 80)
         for i, item in enumerate(batch_report.findings[:3], 1):

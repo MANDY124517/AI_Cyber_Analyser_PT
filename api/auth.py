@@ -74,9 +74,15 @@ class SessionTokenResult:
 
 
 def get_expected_api_token() -> str:
-    """Return the configured shared secret token from API_AUTH_TOKEN or the dev default."""
+    """Return the configured shared secret token from API_AUTH_TOKEN, failing closed in production."""
     configured = os.getenv("API_AUTH_TOKEN", "").strip()
-    return configured if configured else DEFAULT_DEV_API_TOKEN
+    if configured:
+        return configured
+    is_prod = os.getenv("ENV", "development").strip().lower() == "production"
+    allow_dev = os.getenv("ALLOW_DEFAULT_DEV_TOKEN", "false").strip().lower() in {"1", "true", "yes"}
+    if is_prod and not allow_dev:
+        raise RuntimeError("API_AUTH_TOKEN must be configured when ENV=production.")
+    return DEFAULT_DEV_API_TOKEN
 
 
 def get_session_signing_secret() -> bytes:
@@ -327,17 +333,21 @@ def _extract_presented_auth(
     api_key: Optional[str],
 ) -> tuple[Optional[str], Optional[str]]:
     """Inspect Bearer header, X-API-Key, or HttpOnly session cookie and return (actor, method)."""
-    expected_static = get_expected_api_token()
+    expected_static: Optional[str] = None
+    try:
+        expected_static = get_expected_api_token()
+    except RuntimeError:
+        expected_static = None
 
     if bearer_creds is not None and bearer_creds.scheme.lower() == "bearer":
         raw_bearer = bearer_creds.credentials.strip()
-        if raw_bearer and hmac.compare_digest(raw_bearer, expected_static):
+        if expected_static and raw_bearer and hmac.compare_digest(raw_bearer, expected_static):
             return raw_bearer, "api_token"
         session_payload = otp_manager.verify_session_token(raw_bearer)
         if session_payload is not None:
             return str(session_payload["sub"]), "email_otp"
 
-    if api_key is not None:
+    if api_key is not None and expected_static:
         raw_key = api_key.strip()
         if raw_key and hmac.compare_digest(raw_key, expected_static):
             return raw_key, "api_key"

@@ -10,7 +10,7 @@ import json
 import logging
 import tempfile
 import threading
-from typing import Dict, List, Optional, Tuple, Any
+from typing import Dict, List, Optional, Set, Tuple, Any
 from datetime import datetime, timezone
 
 from .models import (
@@ -57,7 +57,42 @@ class DispatchService:
         self.audit_logger = AuditLogger(log_path=audit_log_path)
         self._lock = threading.RLock()
         self._records: Dict[str, SignoffRecord] = {}
+        self._in_flight_dispatches: Set[str] = set()
         self._load_records()
+
+    def _commit_with_audit(
+        self,
+        item_id: str,
+        prior_snapshot: Optional[SignoffRecord],
+        updated_record: SignoffRecord,
+        event_type: str,
+        to_state: ReviewState,
+        from_state: Optional[ReviewState],
+        analyst_id: Optional[str],
+        details: Dict[str, Any],
+    ) -> None:
+        """Persist state mutation and audit event together, rolling back state if audit append fails."""
+        self._records[item_id] = updated_record
+        self._save_records()
+        try:
+            self.audit_logger.record_event(
+                item_id=item_id,
+                event_type=event_type,
+                to_state=to_state,
+                from_state=from_state,
+                analyst_id=analyst_id,
+                details=details,
+            )
+        except Exception:
+            if prior_snapshot is None:
+                self._records.pop(item_id, None)
+            else:
+                self._records[item_id] = prior_snapshot
+            try:
+                self._save_records()
+            except Exception as rollback_err:  # pragma: no cover - double-fault safeguard
+                logger.error(f"Rollback save failed for '{item_id}': {rollback_err}")
+            raise
 
     def _load_records(self) -> None:
         """Load persistent records from disk."""
@@ -238,6 +273,7 @@ class DispatchService:
                 rejection_reason=request.rejection_reason
             )
 
+            prior_snapshot = record.model_copy(deep=True)
             prior_state = record.current_state
             now_iso = datetime.now(timezone.utc).isoformat()
             event_details: Dict[str, Any] = {"notes": request.notes}
@@ -284,17 +320,15 @@ class DispatchService:
                 event_type = "STATE_TRANSITION"
 
             record.updated_at = now_iso
-            self._records[item_id] = record
-            self._save_records()
-
-            # 5. Record Cryptographic Audit Event
-            self.audit_logger.record_event(
+            self._commit_with_audit(
                 item_id=item_id,
+                prior_snapshot=prior_snapshot,
+                updated_record=record,
                 event_type=event_type,
                 to_state=record.current_state,
                 from_state=prior_state,
                 analyst_id=request.analyst_id,
-                details=event_details
+                details=event_details,
             )
 
             return record
@@ -305,21 +339,27 @@ class DispatchService:
     ) -> DispatchReceipt:
         """
         Dispatch an approved sign-off record to an external enterprise integration.
-        Enforces the mandatory prerequisite that the item must be APPROVED.
+        Enforces the mandatory prerequisite that the item must be APPROVED without holding
+        the service lock across outbound HTTP calls.
         """
         with self._lock:
             record = self.get_record(request.item_id)
             if not record:
                 raise KeyError(f"Signoff record for '{request.item_id}' not found.")
 
-            # Strict validation: item MUST be APPROVED
             ReviewStateMachine.validate_transition(
                 current_state=record.current_state,
                 target_state=ReviewState.DISPATCHED,
                 analyst_id=request.analyst_id
             )
 
-            # Connector Routing
+            if not request.dry_run:
+                if request.item_id in self._in_flight_dispatches:
+                    raise RuntimeError(f"Live dispatch already in progress for '{request.item_id}'.")
+                self._in_flight_dispatches.add(request.item_id)
+
+            record_snapshot = record.model_copy(deep=True)
+
             connector: BaseDispatchConnector
             if request.target == DispatchTarget.JIRA:
                 connector = JiraDispatchConnector()
@@ -330,8 +370,9 @@ class DispatchService:
             else:
                 connector = MockDispatchConnector()
 
+        try:
             receipt = connector.dispatch(
-                record=record,
+                record=record_snapshot,
                 dry_run=request.dry_run,
                 project_key=request.project_key,
                 repo=request.repo,
@@ -341,33 +382,45 @@ class DispatchService:
                 draft_pr=request.draft_pr,
             )
 
-            # Update record state and receipts
-            now_iso = datetime.now(timezone.utc).isoformat()
-            record.dispatch_receipts.append(receipt)
+            with self._lock:
+                latest_record = self.get_record(request.item_id)
+                if not latest_record:
+                    raise KeyError(f"Signoff record for '{request.item_id}' not found after dispatch.")
+
+                ReviewStateMachine.validate_transition(
+                    current_state=latest_record.current_state,
+                    target_state=ReviewState.DISPATCHED,
+                    analyst_id=request.analyst_id
+                )
+
+                prior_snapshot = latest_record.model_copy(deep=True)
+                now_iso = datetime.now(timezone.utc).isoformat()
+                latest_record.dispatch_receipts.append(receipt)
+                if not request.dry_run:
+                    latest_record.current_state = ReviewState.DISPATCHED
+                latest_record.updated_at = now_iso
+
+                self._commit_with_audit(
+                    item_id=request.item_id,
+                    prior_snapshot=prior_snapshot,
+                    updated_record=latest_record,
+                    event_type="DISPATCHED",
+                    to_state=latest_record.current_state,
+                    from_state=ReviewState.APPROVED,
+                    analyst_id=request.analyst_id,
+                    details={
+                        "target": request.target.value,
+                        "external_id": receipt.external_id,
+                        "dry_run": request.dry_run,
+                        "status": receipt.status,
+                        "receipt_url": receipt.url,
+                    },
+                )
+                return receipt
+        finally:
             if not request.dry_run:
-                record.current_state = ReviewState.DISPATCHED
-
-            record.updated_at = now_iso
-            self._records[request.item_id] = record
-            self._save_records()
-
-            # Audit Event
-            self.audit_logger.record_event(
-                item_id=request.item_id,
-                event_type="DISPATCHED",
-                to_state=record.current_state,
-                from_state=ReviewState.APPROVED,
-                analyst_id=request.analyst_id,
-                details={
-                    "target": request.target.value,
-                    "external_id": receipt.external_id,
-                    "dry_run": request.dry_run,
-                    "status": receipt.status,
-                    "receipt_url": receipt.url
-                }
-            )
-
-            return receipt
+                with self._lock:
+                    self._in_flight_dispatches.discard(request.item_id)
 
     def get_audit_trail(
         self,

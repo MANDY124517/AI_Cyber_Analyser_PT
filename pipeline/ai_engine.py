@@ -5,9 +5,12 @@ import json
 import re
 import hashlib
 import asyncio
+import logging
 from typing import Dict, Any, Optional, Union
 from datetime import datetime, timezone
 import httpx
+
+logger = logging.getLogger(__name__)
 
 try:
     from dotenv import load_dotenv
@@ -274,11 +277,12 @@ class CybersecurityAIEngine:
 
         if should_run_guardian and self.guardian.is_available():
             try:
+                anchors = context.extract_grounding_anchors()
                 context_summary = (
                     f"Asset: {finding.asset}. "
-                    f"Ports: {[p.port for p in context.ports_services]}. "
-                    f"Services: {[p.service_name for p in context.ports_services]}. "
-                    f"CVEs: {context.cves}. "
+                    f"Ports: {[p.port for p in context.open_ports]}. "
+                    f"Services: {[p.service_name for p in context.open_ports if p.service_name]}. "
+                    f"CVEs: {anchors.get('valid_cves', [])}. "
                     f"Severity: {finding.severity}."
                 )
                 response_summary = f"{analysis.explanation} {analysis.recommended_remediation.permanent_fix}"
@@ -297,8 +301,8 @@ class CybersecurityAIEngine:
                     eval_result.security_policy_violations.append(
                         "Granite Guardian: Prompt injection / jailbreak detected in telemetry"
                     )
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning(f"Granite Guardian audit failed for {finding.id}: {exc}")
 
         eval_summary = GroundingEvaluationSummary(
             grounding_score=eval_result.grounding_score,
@@ -390,8 +394,7 @@ class CybersecurityAIEngine:
                     last_err = e
                     continue
 
-        if last_err:
-            raise Exception(f"Gemini API call failed: {last_err}")
+        raise RuntimeError(f"Gemini API call failed: {last_err or 'no candidate models succeeded'}")
 
     async def _analyze_with_anthropic(self, finding: SecurityFinding, target_model: Optional[str] = None) -> FindingAnalysis:
         prompt_payload = build_isolated_prompt_payload(finding.model_dump())

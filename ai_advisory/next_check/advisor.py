@@ -30,11 +30,11 @@ logger = logging.getLogger(__name__)
 
 
 def _sanitize_for_command(val: Any) -> str:
-    """Sanitize inputs inserted into command templates to prevent command injection."""
+    """Sanitize inputs inserted into command templates to prevent shell/template injection."""
     if val is None:
         return ""
     s = str(val).strip()
-    return re.sub(r"[\r\n\x00;`$|&><]", "", s)
+    return re.sub(r"[\x00-\x1f\x7f'\"`()\\;$|&><!{}]", "", s)
 
 
 def _derive_id_minus_1(endpoint: str) -> str:

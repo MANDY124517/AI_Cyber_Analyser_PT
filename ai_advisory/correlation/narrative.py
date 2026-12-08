@@ -70,10 +70,11 @@ class CorrelationNarrator:
             except Exception as e:
                 logger.warning(f"OpenAI cluster narrative generation failed: {e}. Falling back to heuristic.")
 
-        elif self.provider == "anthropic":
-            if not self.anthropic_key:
-                raise ValueError("Anthropic provider requested but ANTHROPIC_API_KEY is not configured.")
-            return await self._generate_with_anthropic(cluster, member_findings)
+        elif self.provider == "anthropic" and self.anthropic_key:
+            try:
+                return await self._generate_with_anthropic(cluster, member_findings)
+            except Exception as e:
+                logger.warning(f"Anthropic cluster narrative generation failed: {e}. Falling back to heuristic.")
 
         elif self.provider == "ollama":
             try:

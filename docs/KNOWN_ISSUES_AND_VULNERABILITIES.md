@@ -1,8 +1,8 @@
 # Known Issues, Bugs & Security Vulnerabilities Backlog
 
-> **Last Audited:** 2026-12-03  
-> **Scope:** Full-stack audit of `pipeline/`, `schema/`, `api/`, `ai_advisory/` (`attack_path/`, `correlation/`, `nl_query/`, `next_check/`, `dispatch/`, `analytics/`), `grounding/`, `static/`, `cli.py`, and container configuration.  
-> **Note:** Previously audited items fixed during Milestone 5/6 stabilization are marked **RESOLVED** in Section 5 for audit traceability; active issues remain queued for the post-project Security & Reliability Hardening Sprint.
+> **Last Audited:** 2026-12-08  
+> **Scope:** Full-stack audit & remediation across `pipeline/`, `schema/`, `api/`, `ai_advisory/` (`attack_path/`, `correlation/`, `nl_query/`, `next_check/`, `dispatch/`, `analytics/`), `grounding/`, `static/`, `cli.py`, and container configuration.  
+> **Status:** All 24 previously open items below have been remediated and verified in Section 5 (**RESOLVED**), preserving offline CI stability and existing workflows.
 
 ---
 
@@ -10,30 +10,7 @@
 
 | ID | Severity | Category | Location | Summary |
 | :--- | :--- | :--- | :--- | :--- |
-| **BUG-01** | Critical | Runtime Crash | `pipeline/ai_engine.py` | Granite Guardian check references nonexistent `SecurityContextPayload` attributes |
-| **BUG-03** | High | Schema Validation | `ai_advisory/attack_path/mitre_mapper.py` | Returns `"RECONNAISSANCE"` stage not allowed by `AttackStage` `Literal` |
-| **BUG-04** | High | Control Flow | `pipeline/ai_engine.py` | `_analyze_with_gemini()` can implicitly return `None` |
-| **BUG-05** | Medium | Missing Provider | `ai_advisory/nl_query/compiler.py` | `compile()` omits `anthropic` branch despite `_detect_provider()` returning it |
-| **BUG-06** | Medium | Error Handling | `ai_advisory/attack_path/narrative.py`, `ai_advisory/correlation/narrative.py` | Anthropic branches lack `try/except` fallback to heuristics |
-| **BUG-07** | Medium | Bounds / DoS | `api/server.py` (`/api/logs`) | Unbounded negative/zero `limit` returns entire log file loaded via `readlines()` |
-| **BUG-08** | Medium | Async Blocking | `api/server.py` (`train_fp_classifier`) | Synchronous XGBoost 5-fold CV training executes directly on FastAPI `async def` event loop |
-| **BUG-09** | Medium | Lock Contention | `ai_advisory/dispatch/service.py` | `dispatch_record()` holds `self._lock` (`RLock`) across synchronous HTTP network calls |
-| **BUG-10** | Low | GitHub PR Edge Cases | `ai_advisory/dispatch/connectors/github_connector.py` | Orphan branch on partial failure, 1s timestamp collision risk on retry, unbounded PR title, whole-file overwrite |
-| **SEC-01** | High | Stored/Reflected XSS | `static/app.js` | Unescaped telemetry / `formatText()` interpolated into `innerHTML` (can also read `localStorage` API token) |
-| **SEC-02** | High | Stored/Reflected XSS | `pipeline/runner.py` | `export_html()` leaves finding/analysis prose unescaped |
-| **SEC-03** | Medium | CORS Misconfiguration | `api/server.py` | `allow_origins=["*"]` combined with `allow_credentials=True` |
-| **SEC-05** | Medium | Command Template Injection | `ai_advisory/next_check/advisor.py` | `_sanitize_for_command()` does not strip quotes, parentheses, or backslashes |
-| **SEC-06** | Low | Path Handling | `pipeline/runner.py`, `cli.py` | `export_json()` and CLI `--export` / `--output` accept unbounded filesystem paths |
-| **SEC-07** | Medium | Auth Fail-Open Default | `api/auth.py` | Hardcoded `DEFAULT_DEV_API_TOKEN` applies even in production if `API_AUTH_TOKEN` is unset |
-| **SEC-08** | Medium | Untrusted Deserialization | `ai_advisory/analytics/fp_classifier.py` | `joblib.load()` uses pickle deserialization without HMAC signature check |
-| **DATA-01** | High | State / Lookup Bug | `api/server.py` | `/api/findings/import` omits `.upper()` ID normalization and threat-intel enrichment |
-| **DATA-03** | Medium | Grounding Accuracy | `schema/normalizer.py` | IPv4 regex extracts invalid octets/version strings into `ip_addresses` |
-| **DATA-04** | Medium | Confidence Calibration | `pipeline/json_repair.py` | `_normalize_analysis_dict()` clamps any `confidence_score < 0.90` up to `0.98` |
-| **DATA-05** | Low | False-Positive Fallback | `pipeline/runner.py` | `is_corrupted` check triggers on normal English words (`public `, `return `, `Invoice `) |
-| **DATA-06** | Medium | Dual-Write Atomicity | `ai_advisory/dispatch/service.py` | `signoff_records.json` saved before `audit_logger.record_event()`; audit write error desyncs ledger |
-| **DATA-07** | Low | ML Non-CVE Coverage | `ai_advisory/analytics/dataset_builder.py` | Unscanned OWASP Benchmark lack scanner telemetry, leaving non-CVE AppSec findings sparse without local overrides |
-| **TECH-01** | Low | Dead Code / Deprecations | `static/app.js`, `schema/normalizer.py`, `ai_advisory/cli.py`, `api/server.py` | Duplicate `escapeHtml`, unused `html` import, legacy `Security/` paths, deprecated `@app.on_event("startup")` |
-| **OPS-01** | Medium | Container / Config Drift | `Dockerfile`, `docker-compose.yml`, `entrypoint.sh`, `.env.example` | Divergent default models, Python 3.11 vs 3.14 pins, missing `API_AUTH_TOKEN` & `requirements-ml.txt` in Compose |
+| — | — | — | — | *No open active issues remain from the 2026-12-03 audit backlog.* |
 
 ---
 
@@ -208,3 +185,27 @@
 | **DATA-02** | Early `if dispatch_service.list_records(): return` blocked registering newly imported findings/clusters/paths | Replaced with incremental `upsert_pending_proposal()` sync preserving existing approvals/edits | `api/server.py` (lines 781–853), `service.py` (lines 149–194) |
 | **SUB-MODEL** | `FindingAnalysis.normalize_analysis()` overwrote pre-built `ImpactAnalysis` / `RemediationPlan` instances | Converted `BaseModel` sub-fields via `.model_dump()` before `_normalize_analysis_dict()` | `models.py` (lines 200–205) |
 | **CLI-01** | `cli.py` passed unsupported `provider=` arg to `CorrelationPipeline`/`AttackPathPipeline`/`NLQueryPipeline`, dropped `analyze --model/--guardian`, and crashed on missing export dirs / `None` analysis | Wired narrators/compilers cleanly, added `_write_export_file()` & `_load_findings_and_runner()`, escaped Rich markup (`escape_markup`), fixed exit codes (`sys.exit(1)`) | `cli.py` (verified across 8 CLI subcommands) |
+| **BUG-01** | Granite Guardian context builder referenced nonexistent `ports_services` and `cves` attributes with silent `pass` | Switched to `context.open_ports` and `context.extract_grounding_anchors()["valid_cves"]`, logging exceptions via `logger.warning` | `pipeline/ai_engine.py` |
+| **BUG-03** | `weak_ciphers` MITRE mapping emitted `"RECONNAISSANCE"` outside `AttackStage` `Literal` | Updated to valid `"DISCOVERY"` stage and verified `AttackHop` validation | `ai_advisory/attack_path/mitre_mapper.py`, `tests/test_hardening_fixes.py` |
+| **BUG-04** | `_analyze_with_gemini()` could implicitly return `None` when loop ended without setting `last_err` | Explicitly raises `RuntimeError` if no candidate model succeeds | `pipeline/ai_engine.py`, `tests/test_hardening_fixes.py` |
+| **BUG-05** | `NLQueryCompiler.compile()` omitted `anthropic` branch | Added `_compile_with_anthropic()` with `try/except` heuristic fallback | `ai_advisory/nl_query/compiler.py`, `tests/test_hardening_fixes.py` |
+| **BUG-06** | Unprotected `anthropic` branches in attack-path & correlation narrators | Wrapped `anthropic` branches in `try/except` with `_generate_offline_heuristic()` fallback | `ai_advisory/attack_path/narrative.py`, `ai_advisory/correlation/narrative.py`, `tests/test_hardening_fixes.py` |
+| **BUG-07** | `/api/logs` loaded full file with `readlines()` and allowed `limit <= 0` | Enforced `Query(100, ge=1, le=2000)` and bounded `collections.deque(maxlen=limit)` tail read | `api/server.py`, `tests/test_hardening_fixes.py` |
+| **BUG-08** | `train_fp_classifier` blocked asyncio event loop with synchronous CV | Offloaded training to worker thread via `await asyncio.to_thread(...)` | `api/server.py` |
+| **BUG-09** | `DispatchService.dispatch_record()` held `self._lock` during synchronous HTTP connector calls | Released `self._lock` across outbound `connector.dispatch(...)` with per-item in-flight live guard | `ai_advisory/dispatch/service.py`, `tests/test_hardening_fixes.py` |
+| **BUG-10** | Live `GITHUB_PR` orphan branch, 1s retry collision, unbounded PR title, arbitrary code file overwrite | Cleans up created branch ref on error, uses `uuid4().hex[:6]`, sanitizes/truncates titles, routes non-doc paths to `*.remediation.md` | `ai_advisory/dispatch/connectors/github_connector.py`, `tests/test_hardening_fixes.py` |
+| **SEC-01** | Unescaped `innerHTML` & `formatText()` in Web Console plus `localStorage` bearer token exposure | Escaped all `innerHTML` interpolations via `escapeHtml` / `escapeFormattedHtml` and moved UI sessions to `HttpOnly` Email OTP cookies | `static/app.js`, `api/auth.py` |
+| **SEC-02** | `export_html()` left finding/analysis prose unescaped | Escaped all dynamic values with `html.escape(..., quote=True)` | `pipeline/runner.py`, `tests/test_hardening_fixes.py` |
+| **SEC-03** | Wildcard `allow_origins=["*"]` with `allow_credentials=True` | Restricted CORS via explicit `CORS_ALLOWED_ORIGINS` (`http://127.0.0.1:8000,http://localhost:8000`) | `api/server.py` |
+| **SEC-05** | `_sanitize_for_command()` allowed quotes, parens, backslashes, braces, and backticks | Stripped `[\x00-\x1f\x7f'\"`()\\;$|&><!{}]` in `_sanitize_for_command()` | `ai_advisory/next_check/advisor.py`, `tests/test_hardening_fixes.py` |
+| **SEC-06** | Unbounded export paths in `export_json()` and `_write_export_file()` | Added null-byte, relative `..` traversal, and optional `base_dir` confinement checks | `pipeline/runner.py`, `cli.py`, `tests/test_hardening_fixes.py` |
+| **SEC-07** | Hardcoded `DEFAULT_DEV_API_TOKEN` active in `ENV=production` | Fails closed (`RuntimeError`) when `ENV=production` and `API_AUTH_TOKEN` is unset (unless `ALLOW_DEFAULT_DEV_TOKEN=true`) | `api/auth.py`, `tests/test_hardening_fixes.py` |
+| **SEC-08** | Unverified `joblib.load()` pickle deserialization | Signs/verifies `.joblib` bytes with SHA-256 + keyed HMAC-SHA256 stored in `fp_model.json` prior to `joblib.load()` | `ai_advisory/analytics/fp_classifier.py`, `tests/test_hardening_fixes.py` |
+| **DATA-01** | `/api/findings/import` omitted `.upper()` normalization and threat-intel enrichment | Uppercases `finding.id` and enriches `threat_intel` / `prioritization` on import | `api/server.py`, `tests/test_hardening_fixes.py` |
+| **DATA-03** | Normalizer IPv4 regex accepted invalid octets (`999.1.2.3`) | Validated extracted candidates via `ipaddress.IPv4Address` | `schema/normalizer.py`, `tests/test_hardening_fixes.py` |
+| **DATA-04** | `_normalize_analysis_dict()` inflated scores `< 0.90` up to `0.98` | Clamps numeric confidence strictly within `[0.0, 1.0]` and derives matching rating (`HIGH`/`MEDIUM`/`LOW`) | `pipeline/json_repair.py`, `tests/test_hardening_fixes.py` |
+| **DATA-05** | Broad `is_corrupted` substring match flagged normal English summaries | Switched to structural code syntax regex (`public class`, `def foo(`, fences, semicolons) | `pipeline/runner.py`, `tests/test_hardening_fixes.py` |
+| **DATA-06** | Two-phase state save before `audit_logger.record_event()` could desync audit ledger | Added `_commit_with_audit()` transactional rollback on audit failure | `ai_advisory/dispatch/service.py`, `tests/test_hardening_fixes.py` |
+| **DATA-07** | Unscanned OWASP Benchmark lacked companion SAST telemetry features | Added SARIF v2.1.0 ingestion (`load_sarif_alerts()` + `owasp_sarif_path`) for real non-CVE SAST telemetry | `ai_advisory/analytics/dataset_builder.py`, `tests/test_hardening_fixes.py` |
+| **TECH-01** | Duplicate `escapeHtml`, unused `html` import, `Security/` paths, `(P1..P4)` text, `@app.on_event("startup")`, `args.verbose or True` | Removed duplicate helper & dead import/paths, fixed tier text `(P0, P1, P2, P3)`, migrated to FastAPI `lifespan`, honored `if args.verbose:` | `static/app.js`, `schema/normalizer.py`, `ai_advisory/cli.py`, `ai_advisory/narrative/generator.py`, `api/server.py` |
+| **OPS-01** | Divergent Docker base (`3.11` vs `3.14`), model defaults, missing `requirements-ml.txt` & auth env in Compose | Aligned `Dockerfile`, `docker-compose.yml`, and `entrypoint.sh` to `python:3.14-slim`, `qwen2.5:7b`, `requirements-ml.txt`, and required `API_AUTH_TOKEN` | `Dockerfile`, `docker-compose.yml`, `entrypoint.sh` |

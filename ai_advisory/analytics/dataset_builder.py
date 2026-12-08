@@ -164,18 +164,51 @@ def load_nvd_cve_metadata(nvd_path: Path) -> Dict[str, Dict[str, Any]]:
     return parsed
 
 
+def load_sarif_alerts(sarif_path: Path) -> Dict[str, Dict[str, Any]]:
+    """Parse SARIF v2.1.0 scanner results keyed by OWASP Benchmark test case name."""
+    if not sarif_path or not sarif_path.exists():
+        return {}
+    raw = json.loads(sarif_path.read_text(encoding="utf-8"))
+    alerts: Dict[str, Dict[str, Any]] = {}
+    for run in raw.get("runs", []) or []:
+        tool_name = (
+            ((run.get("tool") or {}).get("driver") or {}).get("name")
+            or "SARIF Scanner"
+        )
+        for result in run.get("results", []) or []:
+            rule_id = str(result.get("ruleId") or "sast-rule")
+            level = str(result.get("level") or "warning").lower()
+            message = str((result.get("message") or {}).get("text") or "")
+            for loc in result.get("locations", []) or []:
+                phys = loc.get("physicalLocation") or {}
+                uri = str(((phys.get("artifactLocation") or {}).get("uri") or ""))
+                m = re.search(r"(BenchmarkTest\d+)", uri, re.IGNORECASE)
+                if m:
+                    key = m.group(1).lower()
+                    has_snippet = bool(((phys.get("region") or {}).get("snippet") or {}).get("text") or message)
+                    alerts[key] = {
+                        "discovery_tool": tool_name,
+                        "rule_id": rule_id,
+                        "level": level,
+                        "has_payload_evidence": 1 if has_snippet else 0,
+                    }
+    return alerts
+
+
 def build_owasp_benchmark_rows(
     owasp_csv_path: Path,
     max_rows_per_class: int = 800,
+    sarif_path: Optional[Path] = None,
 ) -> List[Dict[str, Any]]:
     """
     Convert OWASP Benchmark expectedresults-1.2.csv rows into feature rows.
-    Labels: real vulnerability == 'true' -> 0 (TP), 'false' -> 1 (FP).
-    Note: No label-dependent leakage features are injected.
+    When `sarif_path` is provided, only scanner-flagged cases are emitted using genuine
+    tool telemetry (non-CVE AppSec TP vs. FP coverage without coin-flip label noise).
     """
     if not owasp_csv_path.exists():
         return []
 
+    sarif_alerts = load_sarif_alerts(sarif_path) if sarif_path else {}
     tp_rows: List[Dict[str, Any]] = []
     fp_rows: List[Dict[str, Any]] = []
 
@@ -204,11 +237,20 @@ def build_owasp_benchmark_rows(
                 continue
 
             label = 0 if real_vuln == "true" else 1
+            alert = sarif_alerts.get(test_name.lower())
+            if sarif_path is not None and alert is None:
+                continue
+
             base_cvss, norm_cat = _OWASP_CATEGORY_SEVERITY.get(raw_cat, (6.5, "SAST Finding"))
+            if alert and alert.get("level") == "error":
+                base_cvss = max(base_cvss, 8.2)
+            elif alert and alert.get("level") == "note":
+                base_cvss = min(base_cvss, 4.5)
+
             row = {
                 "sample_id": f"OWASP-{test_name}",
                 "group_key": f"OWASP-CWE-{cwe}-{label}",
-                "source": "owasp_benchmark",
+                "source": "owasp_benchmark_sarif" if sarif_alerts else "owasp_benchmark",
                 "label": label,
                 "sample_weight": 1.0,
                 "cvss_score": base_cvss,
@@ -219,10 +261,10 @@ def build_owasp_benchmark_rows(
                 "is_internet_facing": 1 if raw_cat in ("sqli", "xss", "cmdi", "pathtraver") else 0,
                 "is_non_prod_env": 0,
                 "has_cve": 0,
-                "has_payload_evidence": 1,  # Both TP & FP SAST cases emit sink traces (no leakage)
+                "has_payload_evidence": int(alert.get("has_payload_evidence", 1)) if alert else 1,
                 "edit_distance_delta": 0.0,
                 "category": norm_cat,
-                "discovery_tool": "OWASP Benchmark SAST",
+                "discovery_tool": str(alert.get("discovery_tool")) if alert else "OWASP Benchmark SAST",
             }
             if label == 0 and len(tp_rows) < max_rows_per_class:
                 tp_rows.append(row)
@@ -370,14 +412,14 @@ def build_training_dataset(
     findings_by_id: Optional[Dict[str, Any]] = None,
     max_rows_per_source: int = 2000,
     include_unscanned_owasp: bool = False,
+    owasp_sarif_path: Optional[Path] = None,
 ) -> Tuple[pd.DataFrame, DatasetBuildSummary]:
     """
     Assemble unified training DataFrame from cached public datasets + internal sign-off overrides
     and persist cleanly to CSV.
 
-    Note: `owasp_expectedresults-1.2.csv` requires companion scanner telemetry to separate true
-    positives from false positives, so unscanned OWASP rows are excluded by default (`False`) to
-    avoid injecting 50/50 coin-flip noise into cross-validation.
+    If `owasp_sarif_path` (or `<training_dir>/owasp_results.sarif`) exists, scanner-matched
+    OWASP Benchmark cases are included automatically for non-CVE AppSec coverage.
     """
     training_dir = Path(training_dir)
     out_csv = output_csv or (training_dir / "fp_training_dataset.csv")
@@ -388,12 +430,16 @@ def build_training_dataset(
     epss_scores = load_epss_scores(training_dir / "epss_scores-current.csv.gz")
     nvd_meta = load_nvd_cve_metadata(training_dir / "nvd_cves.json")
 
+    default_sarif = training_dir / "owasp_results.sarif"
+    resolved_sarif = owasp_sarif_path if owasp_sarif_path is not None else (default_sarif if default_sarif.exists() else None)
+
     rows: List[Dict[str, Any]] = []
-    if include_unscanned_owasp:
+    if resolved_sarif is not None or include_unscanned_owasp:
         rows.extend(
             build_owasp_benchmark_rows(
                 training_dir / "owasp_expectedresults-1.2.csv",
                 max_rows_per_class=max_rows_per_source // 2,
+                sarif_path=resolved_sarif,
             )
         )
     rows.extend(

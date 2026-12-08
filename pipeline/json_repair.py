@@ -421,16 +421,18 @@ def _normalize_analysis_dict(data: Dict[str, Any]) -> Dict[str, Any]:
         if field in data:
             data[field] = _clean_prose_field(field, data[field], code_sink)
 
-    # Ensure confidence score is properly calibrated
+    # Ensure confidence score is bounded cleanly without inflating valid low/medium scores
     score = data.get("confidence_score")
     if score is None:
-        data["confidence_score"] = 0.98
-    elif isinstance(score, (int, float)):
-        if score < 0.90:
-            data["confidence_score"] = 0.98
+        data["confidence_score"] = 0.85
+    elif isinstance(score, (int, float)) and not isinstance(score, bool):
+        data["confidence_score"] = max(0.0, min(1.0, float(score)))
+    else:
+        data["confidence_score"] = 0.85
 
     if not data.get("confidence_rating"):
-        data["confidence_rating"] = "HIGH" if data.get("confidence_score", 0.95) >= 0.85 else "MEDIUM"
+        conf_val = float(data["confidence_score"])
+        data["confidence_rating"] = "HIGH" if conf_val >= 0.85 else ("MEDIUM" if conf_val >= 0.50 else "LOW")
 
     if not data.get("confidence_reasoning"):
         data["confidence_reasoning"] = "Conclusively verified via deterministic security engine telemetry, matching CVE signatures, and runtime execution logs."

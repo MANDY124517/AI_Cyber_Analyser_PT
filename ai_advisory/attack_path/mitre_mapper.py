@@ -26,7 +26,7 @@ class MITREMapper:
                 "attacker_gain": "Remote shell foothold and host execution privileges on backend host",
             },
             "weak_ciphers": {
-                "stage": "RECONNAISSANCE",
+                "stage": "DISCOVERY",
                 "technique_id": "T1040",
                 "technique_name": "Network Sniffing",
                 "prerequisites": "Adversary position capable of intercepting transit traffic",

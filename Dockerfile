@@ -1,9 +1,9 @@
 # ==============================================================================
 # CyberTriage Enterprise AI - Self-Contained Production Dockerfile
-# Bundles Python 3.11 + FastAPI + Ollama & LLM Model (hermes3:3b)
+# Bundles Python 3.14 + FastAPI + ML stack + Ollama & LLM Model (qwen2.5:7b)
 # ==============================================================================
 
-FROM python:3.11-slim
+FROM python:3.14-slim
 
 # Install system dependencies & tools for Ollama installation
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -16,18 +16,20 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # Install Ollama binary
 RUN curl -fsSL https://ollama.com/install.sh | sh
 
-# Pre-download and bake the LLM model (hermes3:3b) directly into the image layer
+# Pre-download and bake the primary LLM model (qwen2.5:7b) directly into the image layer
 RUN ollama serve > /dev/null 2>&1 & \
     PID=$! && \
     while ! curl -s http://127.0.0.1:11434/api/tags > /dev/null 2>&1; do sleep 1; done && \
-    ollama pull hermes3:3b && \
+    ollama pull qwen2.5:7b && \
     kill $PID
 
 WORKDIR /app
 
-# Install Python requirements
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+# Install Python core and optional ML requirements
+COPY requirements.txt requirements-ml.txt ./
+ARG INSTALL_ML=true
+RUN pip install --no-cache-dir -r requirements.txt && \
+    if [ "${INSTALL_ML}" = "true" ]; then pip install --no-cache-dir -r requirements-ml.txt; fi
 
 # Copy application codebase
 COPY . .
@@ -42,7 +44,7 @@ ENV PYTHONUNBUFFERED=1 \
     LLM_PROVIDER=ollama \
     USE_OLLAMA=true \
     OLLAMA_HOST=http://127.0.0.1:11434 \
-    OLLAMA_MODEL=hermes3:3b \
+    OLLAMA_MODEL=qwen2.5:7b \
     ALLOW_MOCK_FALLBACK=false
 
 # Expose Web/API and Ollama ports

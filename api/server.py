@@ -6,6 +6,8 @@ import json
 import time
 import asyncio
 import logging
+from collections import deque
+from contextlib import asynccontextmanager
 from typing import List, Dict, Any, Optional, Callable, Awaitable, Tuple
 
 # Ensure project root is in sys.path
@@ -90,10 +92,18 @@ from ai_advisory.models import (
     StructuredFilterQuery, NLQueryResult, FindingNextCheckPlan, BatchNextCheckReport
 )
 
+@asynccontextmanager
+async def _lifespan(_app: FastAPI):
+    """Ensure default findings are initialized when the FastAPI app starts."""
+    _init_default_findings()
+    yield
+
+
 app = FastAPI(
     title="CyberTriage AI Security Finding Analysis & Grounding API",
     description="Automated AI triage, deterministic grounding verification, formal schema validation, and Ollama model benchmarking",
-    version="2.0.0"
+    version="2.0.0",
+    lifespan=_lifespan,
 )
 
 # Public Email OTP / Session Auth router & Authenticated /api/* router
@@ -263,12 +273,6 @@ def _init_default_findings() -> None:
 _init_default_findings()
 
 
-@app.on_event("startup")
-async def startup_event() -> None:
-    """Load default findings on server startup if state is empty."""
-    _init_default_findings()
-
-
 @api_router.get("/api/threat-intel/{cve_id}")
 async def get_threat_intel_cve(cve_id: str) -> Dict[str, Any]:
     """Live threat intel lookup for a given CVE ID (FIRST.org EPSS + CISA KEV)."""
@@ -330,7 +334,14 @@ async def import_findings(items: List[Dict[str, Any]]) -> Dict[str, Any]:
                 item["timestamp"] = datetime.now(timezone.utc).isoformat()
             
             finding = SecurityFinding.model_validate(item)
-            state[finding.id] = EnrichedFinding(finding=finding, analysis=None)
+            finding.id = finding.id.upper()
+            intel_dict, prio_dict = runner.enrich_threat_intel(finding)
+            state[finding.id] = EnrichedFinding(
+                finding=finding,
+                analysis=None,
+                threat_intel=intel_dict,
+                prioritization=prio_dict,
+            )
             imported_count += 1
         except Exception as e:
             errors.append(f"Item #{idx}: {str(e)}")
@@ -777,7 +788,7 @@ async def get_query_fields() -> Dict[str, Any]:
             {"field": "environment", "type": "string", "operators": ["EQ", "NEQ", "IN"], "description": "Deployment environment (production, staging, development, internal)"},
             {"field": "category", "type": "string", "operators": ["EQ", "NEQ", "CONTAINS", "IN"], "description": "Vulnerability category (e.g. Injection, IAM, Supply Chain)"},
             {"field": "status", "type": "string", "operators": ["EQ", "NEQ", "IN"], "description": "Remediation lifecycle status (OPEN, IN_PROGRESS, RESOLVED, SUPPRESSED)"},
-            {"field": "priority_tier", "type": "string", "operators": ["EQ", "NEQ", "IN"], "description": "Triage tier (P1, P2, P3, P4)"},
+            {"field": "priority_tier", "type": "string", "operators": ["EQ", "NEQ", "IN"], "description": "Triage tier (P0, P1, P2, P3)"},
             {"field": "ssvc_decision", "type": "string", "operators": ["EQ", "NEQ", "IN"], "description": "CISA SSVC decision (ACT, ATTEND, TRACK*)"},
             {"field": "composite_risk_score", "type": "float", "operators": ["EQ", "NEQ", "GT", "GTE", "LT", "LTE", "BETWEEN"], "description": "Synthesized risk score (0 - 100)"},
             {"field": "component", "type": "string", "operators": ["EQ", "NEQ", "CONTAINS"], "description": "Affected software component, library, or package"},
@@ -1069,9 +1080,10 @@ async def train_fp_classifier(
     records = dispatch_service.list_records()
     use_public = bool(req.use_public_dataset) if req else False
     try:
-        return analytics_pipeline.train_classifier(
+        return await asyncio.to_thread(
+            analytics_pipeline.train_classifier,
             signoff_records=records,
-            findings_by_id=state,
+            findings_by_id=dict(state),
             use_public_dataset=use_public,
         )
     except ValueError as exc:
@@ -1234,13 +1246,16 @@ async def export_html() -> Response:
     )
 
 @api_router.get("/api/logs")
-async def get_logs(limit: int = 100) -> Dict[str, Any]:
-    """Retrieve the latest server log lines."""
+async def get_logs(limit: int = Query(100, ge=1, le=2000)) -> Dict[str, Any]:
+    """Retrieve the latest bounded server log lines without loading the entire file into memory."""
     if not os.path.exists(LOG_FILE):
         return {"logs": ["No logs recorded yet."]}
-    with open(LOG_FILE, "r", encoding="utf-8") as f:
-        lines = f.readlines()
-    return {"log_file": LOG_FILE, "total_lines": len(lines), "logs": [line.strip() for line in lines[-limit:]]}
+    tail: deque[str] = deque(maxlen=limit)
+    total_lines = 0
+    with open(LOG_FILE, "r", encoding="utf-8", errors="replace") as f:
+        for total_lines, line in enumerate(f, 1):
+            tail.append(line.strip())
+    return {"log_file": LOG_FILE, "total_lines": total_lines, "logs": list(tail)}
 
 
 app.include_router(auth_router)

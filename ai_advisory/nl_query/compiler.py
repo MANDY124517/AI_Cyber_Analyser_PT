@@ -93,6 +93,12 @@ class NLQueryCompiler:
             except Exception as e:
                 logger.warning(f"OpenAI query compilation failed: {e}. Falling back to heuristic.")
 
+        elif self.provider == "anthropic" and self.anthropic_key:
+            try:
+                return await self._compile_with_anthropic(user_query)
+            except Exception as e:
+                logger.warning(f"Anthropic query compilation failed: {e}. Falling back to heuristic.")
+
         elif self.provider == "ollama":
             try:
                 return await self._compile_with_ollama(user_query)
@@ -154,6 +160,33 @@ class NLQueryCompiler:
                 raise ValueError("OpenAI returned empty choices response")
             content = choices[0].get("message", {}).get("content", "{}")
             parsed = json.loads(_clean_json_str(content))
+            return self._validate_and_normalize(parsed, user_query)
+
+    async def _compile_with_anthropic(self, user_query: str) -> StructuredFilterQuery:
+        prompt = build_nl_query_prompt(user_query)
+        model = os.getenv("ANTHROPIC_MODEL", "claude-3-5-sonnet-20241022")
+        url = "https://api.anthropic.com/v1/messages"
+
+        body = {
+            "model": model,
+            "max_tokens": 1024,
+            "system": SYSTEM_NL_QUERY_PROMPT,
+            "messages": [{"role": "user", "content": prompt}],
+            "temperature": 0.1,
+        }
+        headers = {
+            "x-api-key": self.anthropic_key,
+            "anthropic-version": "2023-06-01",
+            "content-type": "application/json",
+        }
+        timeout_cfg = httpx.Timeout(20.0, connect=3.0)
+        async with httpx.AsyncClient(timeout=timeout_cfg) as client:
+            resp = await client.post(url, json=body, headers=headers)
+            resp.raise_for_status()
+            data = resp.json()
+            blocks = data.get("content") or []
+            text = blocks[0].get("text", "{}") if blocks else "{}"
+            parsed = json.loads(_clean_json_str(text))
             return self._validate_and_normalize(parsed, user_query)
 
     async def _compile_with_ollama(self, user_query: str) -> StructuredFilterQuery:

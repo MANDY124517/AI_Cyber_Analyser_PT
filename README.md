@@ -10,7 +10,7 @@
 
 Modern security operations centers (SOCs) and product security teams are overwhelmed by fragmented alerts emitted across Static Application Security Testing (SAST), Dynamic Application Security Testing (DAST), Software Composition Analysis (SCA), and Cloud Security Posture Management (CSPM) scanners. While Large Language Models (LLMs) show promise for summarizing findings and drafting remediation patches, free-form conversational assistants fail in production security workflows because they invent non-existent CVE identifiers or network ports, succumb to indirect prompt injection embedded in untrusted scanner payloads, and lack deterministic prioritization or auditability.
 
-**CyberTriage AI** resolves these limitations through an architectural separation between **deterministic verdict ownership** and **schema-constrained AI reasoning**. Every ingested finding is normalized into strongly typed Pydantic v2 contracts, enriched with empirical threat intelligence from FIRST.org EPSS and the CISA Known Exploited Vulnerabilities (KEV) catalog, scored via a weighted mathematical risk formula and CISA Stakeholder-Specific Vulnerability Categorization (SSVC) decision trees, and mapped to a strongly typed `Priority` enum (`P0`–`P3`). Building on this verified substrate, the platform delivers six integrated analytical and governance capabilities: (1) deterministic graph-based finding correlation and deduplication, (2) MITRE ATT&CK multi-hop attack-path chaining and choke-point isolation, (3) natural-language-to-AST query compilation and exact in-memory execution, (4) safety-tiered next-check verification planning, (5) human-in-the-loop sign-off with SHA-256 hash-chained audit logging and Jira/GitHub PR/ServiceNow dispatch, and (6) a calibrated `scikit-learn` / `XGBoost` supervised false-positive classification pipeline trained on public vulnerability intelligence (EPSS, CISA KEV, Exploit-DB, NVD 2.0) and weighted analyst overrides (with pure-Python L2 logistic regression and cold-start domain priors as zero-dependency fallbacks), alongside release-over-release posture drift and MTTR analytics. Experimental verification across 108 deterministic offline automated tests, CLI workflows, and API integration checks demonstrates reproducible behavior, prompt-injection resilience across a 13-rule evaluator and IBM Granite Guardian 3 audit layer, and 100% offline heuristic fallback capability.
+**CyberTriage AI** resolves these limitations through an architectural separation between **deterministic verdict ownership** and **schema-constrained AI reasoning**. Every ingested finding is normalized into strongly typed Pydantic v2 contracts, enriched with empirical threat intelligence from FIRST.org EPSS and the CISA Known Exploited Vulnerabilities (KEV) catalog, scored via a weighted mathematical risk formula and CISA Stakeholder-Specific Vulnerability Categorization (SSVC) decision trees, and mapped to a strongly typed `Priority` enum (`P0`–`P3`). Building on this verified substrate, the platform delivers six integrated analytical and governance capabilities: (1) deterministic graph-based finding correlation and deduplication, (2) MITRE ATT&CK multi-hop attack-path chaining and choke-point isolation, (3) natural-language-to-AST query compilation and exact in-memory execution, (4) safety-tiered next-check verification planning, (5) human-in-the-loop sign-off with SHA-256 hash-chained audit logging and Jira/GitHub PR/ServiceNow dispatch, and (6) a calibrated `scikit-learn` / `XGBoost` supervised false-positive classification pipeline trained on public vulnerability intelligence (EPSS, CISA KEV, Exploit-DB, NVD 2.0) and weighted analyst overrides (with pure-Python L2 logistic regression and cold-start domain priors as zero-dependency fallbacks), alongside release-over-release posture drift and MTTR analytics, protected by per-session Email OTP verification (`Resend` / `SMTP` / `SendGrid` / console fallback) and `HttpOnly` signed session cookies. Experimental verification across 113 deterministic offline automated tests, CLI workflows, and API integration checks demonstrates reproducible behavior, prompt-injection resilience across a 13-rule evaluator and IBM Granite Guardian 3 audit layer, and 100% offline heuristic fallback capability.
 
 ---
 
@@ -40,7 +40,7 @@ The primary objective of **CyberTriage AI** is to design and implement an end-to
 Key technical sub-problems addressed in this project include:
 - Enforcing strict provenance isolation (`<target_evidence_untrusted>`) and automated claim verification against ground-truth scanner telemetry.
 - Eliminating non-deterministic LLM failures (truncated JSON, missing delimiters, leaking code blocks) through multi-stage repair and 100% offline deterministic fallbacks.
-- Providing typed APIs, token-based access control, repeatable prioritization enums (`Priority`), and automated CI verification across all subsystems.
+- Providing typed APIs, per-session Email OTP and token-based access control, repeatable prioritization enums (`Priority`), and automated CI verification across all subsystems.
 
 ---
 
@@ -139,9 +139,12 @@ $$\text{Composite Risk Score} = (\text{Impact} \times 0.30) + (\text{Real-World 
 
 ### 3.3 Security Controls, Interfaces & Operations Guide
 
-- **API Authentication (`api/auth.py`):** All `/api/*` endpoints require `Authorization: Bearer <token>` or `X-API-Key: <token>` verified via constant-time `hmac.compare_digest` against `API_AUTH_TOKEN` (defaulting to `cybertriage-dev-token` in local dev); `/health` remains public for liveness probes.
+- **Per-Session Email OTP & Dual-Mode API Authentication ([auth.py](file:///c:/AI_Advisory/api/auth.py), [email_delivery.py](file:///c:/AI_Advisory/api/email_delivery.py)):**
+  - **Session Email OTP (`EmailOTPAuthManager`):** Each new user session verifies via a fresh single-use 6-digit code (`POST /api/auth/request-token` &rarr; `POST /api/auth/verify-token`), storing only keyed HMAC-SHA256 digests with a 5-minute TTL (`AUTH_OTP_TTL_SECONDS=300`), 30-second resend cooldown (`429 Retry-After`), and 5-attempt lockout (`AUTH_OTP_MAX_ATTEMPTS=5`). Verified sessions receive a short-lived HMAC-SHA256 signed `HttpOnly; SameSite=Lax` cookie (`cybertriage_session`, `AUTH_SESSION_TTL_MINUTES=30`) plus bearer session token, with server-side `jti` revocation on `POST /api/auth/logout`.
+  - **Pluggable Transactional Email Delivery (`AUTH_EMAIL_PROVIDER`):** Supports `resend` (with per-attempt `Idempotency-Key` headers and exponential backoff retries on `429`/`5xx`/network errors while failing fast on `4xx`), `smtp` (STARTTLS/SSL tuned for `smtp.gmail.com:587` with automatic space-stripping on Gmail App Passwords), `sendgrid`, and local `console` fallback (`AUTH_EMAIL_CONSOLE_FALLBACK=true` in development; `auto` mode prioritizes `resend` &rarr; `sendgrid` &rarr; `smtp` &rarr; `console`).
+  - **CLI / CI Automation Compatibility & Explicit CORS:** All `/api/*` endpoints continue accepting `Authorization: Bearer <token>` or `X-API-Key: <token>` verified via constant-time `hmac.compare_digest` against `API_AUTH_TOKEN`, while `/health` remains public and `CORS_ALLOWED_ORIGINS` restricts credentialed origins to explicit hosts (`http://127.0.0.1:8000,http://localhost:8000` by default).
 - **Pinned Dependencies & CI Configuration:** Core runtime pins in [requirements.txt](file:///c:/AI_Advisory/requirements.txt) (`fastapi==0.141.1`, `uvicorn[standard]==0.52.4`, `pydantic==2.13.5`, `httpx==0.28.1`, `python-dotenv==1.2.3`, `pytest==9.1.1`, `rich==15.0.0`), optional calibrated ML stack in [requirements-ml.txt](file:///c:/AI_Advisory/requirements-ml.txt), and test discovery in [pyproject.toml](file:///c:/AI_Advisory/pyproject.toml).
-- **Web Operations Console (`static/`):** Graphite instrument-grade UI featuring grouped top-bar dropdown menus (`Intelligence` and `Actions`), finding inspector tabs, NL query bar, correlation/attack-path/next-check modals, inline-editable HITL Sign-off & Dispatch modal (with Jira/GitHub PR/Issue/ServiceNow/Mock targets), and Analytics & Posture Drift modal.
+- **Web Operations Console (`static/`):** Graphite instrument-grade UI featuring the `#auth-modal` Email OTP sign-in workflow and top-bar `#btn-auth-session` session status / sign-out pill, grouped top-bar dropdown menus (`Intelligence` and `Actions`), finding inspector tabs, NL query bar, correlation/attack-path/next-check modals, inline-editable HITL Sign-off & Dispatch modal (with Jira/GitHub PR/Issue/ServiceNow/Mock targets), and Analytics & Posture Drift modal.
 
 #### Quick Start Commands
 ```bash
@@ -151,14 +154,17 @@ python -m venv .venv
 pip install -r requirements.txt
 pip install -r requirements-ml.txt  # Optional: calibrated XGBoost / scikit-learn
 
-# 2. Fetch public CVE/EPSS/KEV/Exploit-DB/NVD feeds & build unified training CSV
+# 2. Configure Email OTP in .env (optional: RESEND_API_KEY, Gmail SMTP_USER/SMTP_PASSWORD, or local console fallback)
+cp .env.example .env
+
+# 3. Fetch public CVE/EPSS/KEV/Exploit-DB/NVD feeds & build unified training CSV
 python scripts/fetch_training_datasets.py --nvd-pages 1
 python -m ai_advisory.analytics.dataset_builder
 
-# 3. Launch FastAPI & Web Console (http://127.0.0.1:8000)
-python -m uvicorn api.server:app --host 127.0.0.1 --port 8000
+# 4. Launch FastAPI & Web Console (http://127.0.0.1:8000)
+python server.py
 
-# 4. Core Unified CLI Workflows
+# 5. Core Unified CLI Workflows
 python cli.py list
 python cli.py analyze --id SEC-001 --grounded
 python cli.py correlate --no-narrative
@@ -174,7 +180,8 @@ python cli.py posture-drift --snapshot --label v1.0
 #### REST API Endpoint Summary
 | Group | Endpoints | Auth |
 |---|---|---|
-| **Health & Triage** | `GET /health` (public), `GET/POST/DELETE /api/findings*`, `POST /api/analyze/{id}`, `POST /api/analyze-grounded/{id}`, `POST /api/analyze-all`, `POST /api/analyze-custom` | Required for `/api/*` |
+| **Auth & Session** | `GET /api/auth/session`, `POST /api/auth/request-token`, `POST /api/auth/verify-token`, `POST /api/auth/logout` | Public OTP challenge / session revocation |
+| **Health & Triage** | `GET /health` (public), `GET/POST/DELETE /api/findings*`, `POST /api/analyze/{id}`, `POST /api/analyze-grounded/{id}`, `POST /api/analyze-all`, `POST /api/analyze-custom` | Required for `/api/*` (Cookie, Bearer, or `X-API-Key`) |
 | **M1: Correlation** | `POST /api/correlation/cluster`, `POST /api/correlation/cluster-with-narrative`, `GET /api/correlation/clusters*` | Required |
 | **M2: Attack Paths** | `POST /api/attack-paths/generate`, `GET /api/attack-paths*` | Required |
 | **M3: NL Query** | `POST /api/query/natural-language`, `POST /api/query/structured`, `GET /api/query/fields` | Required |
@@ -193,11 +200,12 @@ All subsystems were evaluated using automated pytest suites, offline determinist
 
 | Verification Scope | Command / Context | Observed Result |
 |---|---|---|
-| **Full Automated Test Collection** | `python -m pytest --collect-only -q` | **113 tests collected** across **21 test files** (`tests/` and `ai_advisory/tests/`). |
-| **Offline CI Regression Suite** | `python -m pytest -v -k "not with_narratives and not test_ai_pipeline_reasoning and not test_batch_report_and_exports and not test_api_lifecycle"` | **108 passed, 5 deselected** (5 live LLM/Ollama benchmark tests deselected for offline determinism) in **102.61s**. |
+| **Full Automated Test Collection** | `python -m pytest --collect-only -q` | **118 tests collected** across **21 test files** (`tests/` and `ai_advisory/tests/`). |
+| **Offline CI Regression Suite** | `python -m pytest -v -k "not with_narratives and not test_ai_pipeline_reasoning and not test_batch_report_and_exports and not test_api_lifecycle"` | **113 passed, 5 deselected** (5 live LLM/Ollama benchmark tests deselected for offline determinism) in **105.86s**. |
+| **Authentication & Email OTP Suite** | `python -m pytest tests/test_auth.py -v` | **9 / 9 passed** in **2.20s** (public `/health`, `401` rejections, Bearer/`X-API-Key`, single-use Email OTP lifecycle, `HttpOnly` cookie session, logout revocation, `429` resend cooldown, 5-attempt lockout, Gmail App Password space normalization, Resend `Idempotency-Key` + `429`/`5xx` backoff, and console fallback). |
 | **Milestone 5 Dispatch Suite** | `python -m pytest ai_advisory/tests/test_dispatch.py -v` | **20 / 20 passed** in **1.43s** (state machine, Levenshtein/Jaccard edit metrics, SHA-256 tamper detection, 10-thread concurrency integrity, mocked live `GITHUB_PR` flow, and REST dispatch endpoints). |
 | **Milestone 6 & ML Evolution Suite** | `python -m pytest ai_advisory/tests/test_analytics.py ai_advisory/tests/test_dataset_builder.py -v` | **7 / 7 passed** in **6.15s** (cold-start priors, L2 persistence, `StratifiedGroupKFold` calibrated XGBoost training + quality gate + `joblib` save/reload parity, multi-source dataset builder validation, Priority-grouped MTTR, snapshot deltas, and REST analytics endpoints). |
-| **Smoke & Auth Verification** | `tests/test_smoke.py`, `tests/test_auth.py` | Package imports, public `/health` (`200`), unauthenticated `/api/*` rejection (`401`), and `Bearer`/`X-API-Key` enforcement (`200`) all verified. |
+| **Frontend Syntax & Asset Checks** | `node --check static/app.js` & `TestClient` asset checks | Valid ES syntax (`exit 0`); `/`, `/styles.css`, and `/app.js` served at `200 OK`. |
 
 ### 4.2 Benchmark Pipeline, ML Training & CLI Observations
 
@@ -207,6 +215,7 @@ Running deterministic pipelines, ML dataset assembly, and CLI workflows against 
 - **Natural Language Query Accuracy (Milestone 3):** Querying `"Show critical findings"` compiled deterministically and matched **8 / 15 findings** in **0.04ms** execution latency.
 - **Next-Check Safety Enforcement (Milestone 4):** Batch planning across the 15 benchmark findings generated **28 verification checks** strictly partitioned into **18 `SAFE_READ_ONLY`**, **5 `LOW_IMPACT_PROBE`**, and **5 `POTENTIALLY_INTRUSIVE`** checks.
 - **Cryptographic Sign-off Audit Integrity (Milestone 5):** `cli.py signoff audit-verify` validated **95 hash-chained events** with zero tampering (`SHA-256 Hash Chain Valid`).
+- **Live Email OTP Delivery (Resend):** `POST /api/auth/request-token` verified live transactional delivery through Resend (`HTTP 200`, `delivered=True`, `fallback_used=False` on `delivered@resend.dev` and recipient testing), alongside `HttpOnly` cookie issuance and session revocation checks.
 - **Public + Override ML Dataset Construction (Parts 1–2):** `fetch_training_datasets.py` downloaded and SHA-256 verified FIRST.org EPSS (`2,920,995` bytes), CISA KEV (`1,907,769` bytes), OWASP Benchmark v1.2 (`95,328` bytes), Exploit-DB metadata (`10,559,492` bytes), and 500 NVD API v2.0 CVE records (`2,159,326` bytes). `dataset_builder.py` assembled **2,016 rows** (`1,016` label `0` true positives / `1,000` label `1` false positives; `2,000` `threat_intel_cve` + `16` `internal_signoff_override`; `2,016` unique `group_key` values) into `data/training/fp_training_dataset.csv`.
 - **Calibrated XGBoost Training & Triage Scoring (Part 3 & Milestone 6):** Training `fp-xgboost_calibrated-v1` (`logs/models/fp_classifier.joblib`, metadata in `logs/fp_model.json`) achieved out-of-fold validation **accuracy `0.9995`**, **precision `0.999`**, **recall `1.0`**, **F1 `0.9995`**, **ROC-AUC `1.0`**, and **Brier score `0.0067`**, clearing the deployment quality gates (`roc_auc >= 0.80`, `brier_score <= 0.20`). Running `cli.py fp-predict` scored `SEC-001` (Log4Shell) and `SEC-006` at **`6.6%` (`LIKELY_TRUE_POSITIVE` / `PRIORITY_ESCALATION`)** and the remaining 13 findings at **`36.0%` (`UNCERTAIN` / `STANDARD_TRIAGE`)**, while `cli.py posture-drift` measured an overall empirical **MTTR of 1223.43 hours** across **15** historical approved/dispatched sign-off records.
 - **Root-Cause Correlation Behavior (Milestone 1):** On [data/findings.json](file:///c:/AI_Advisory/data/findings.json), where all 15 benchmark scenarios represent distinct vulnerability classes across distinct components, clustering preserved **15 clusters (`0.0%` reduction)** as expected, whereas multi-host repeated CVEs/components cluster deterministically in unit tests (`test_correlation.py`).
@@ -215,7 +224,7 @@ Running deterministic pipelines, ML dataset assembly, and CLI workflows against 
 
 - **Dual-Tier ML Packaging & Zero-Dependency Resilience:** Verified binary wheels (`scikit-learn==1.9.1`, `xgboost==3.4.1`, `pandas==3.1.2`, `joblib==1.6.0`) on Python 3.14 Windows in [requirements-ml.txt](file:///c:/AI_Advisory/requirements-ml.txt) deliver calibrated gradient-boosted classification (`fp-xgboost_calibrated-v1`), while keeping the pure-Python L2 logistic regression and cold-start priors intact as zero-dependency fallbacks whenever ML packages are omitted.
 - **Deterministic Fallbacks Prevent Pipeline Stalls:** Live LLM narrative/benchmark tests can block or degrade when local Ollama servers are offline; separating deterministic engines from narrative generation keeps API response latency predictable and offline CI reliable.
-- **Remaining Operational Constraints:** Active session state (`state`, clusters, paths) remains in memory alongside local JSON/JSONL files (`logs/`), and remaining architecture tracks (database persistence, RBAC/multi-tenancy, RAG) plus security hardening items audited in [KNOWN_ISSUES_AND_VULNERABILITIES.md](file:///c:/AI_Advisory/docs/KNOWN_ISSUES_AND_VULNERABILITIES.md) remain queued for subsequent sprints.
+- **Remaining Operational Constraints:** Active session state (`state`, clusters, paths, OTP challenges) remains in memory alongside local JSON/JSONL files (`logs/`), and remaining architecture tracks (database persistence, RBAC/multi-tenancy, RAG) plus security hardening items audited in [KNOWN_ISSUES_AND_VULNERABILITIES.md](file:///c:/AI_Advisory/docs/KNOWN_ISSUES_AND_VULNERABILITIES.md) remain queued for subsequent sprints.
 
 ---
 
@@ -223,7 +232,7 @@ Running deterministic pipelines, ML dataset assembly, and CLI workflows against 
 
 ### 5.1 Conclusion
 
-**CyberTriage AI** demonstrates that LLM-assisted vulnerability management can be made deterministic, schema-enforced, prompt-injection resistant, and governance-ready. Across **Phases 0–2**, **Milestones 1–6**, and **Enterprise Evolution Parts 1–3**, the project delivers an integrated pipeline spanning empirical EPSS/KEV threat enrichment, strongly typed `Priority` enum ordering, dual-layer grounding verification, root-cause cluster deduplication, MITRE ATT&CK choke-point modeling, AST-compiled natural language querying, safety-tiered next-check playbooks, HITL approval workflows with Jira/GitHub PR/ServiceNow dispatch, calibrated `scikit-learn`/`XGBoost` false-positive classification trained on multi-source vulnerability feeds plus analyst overrides, and posture drift / MTTR analytics.
+**CyberTriage AI** demonstrates that LLM-assisted vulnerability management can be made deterministic, schema-enforced, prompt-injection resistant, and governance-ready. Across **Phases 0–2**, **Milestones 1–6**, and **Enterprise Evolution Parts 1–3**, the project delivers an integrated pipeline spanning empirical EPSS/KEV threat enrichment, strongly typed `Priority` enum ordering, dual-layer grounding verification, root-cause cluster deduplication, MITRE ATT&CK choke-point modeling, AST-compiled natural language querying, safety-tiered next-check playbooks, HITL approval workflows with Jira/GitHub PR/ServiceNow dispatch, calibrated `scikit-learn`/`XGBoost` false-positive classification trained on multi-source vulnerability feeds plus analyst overrides, posture drift / MTTR analytics, and session-scoped Email OTP authentication.
 
 ### 5.2 Further Work
 
@@ -238,7 +247,7 @@ Future engineering iterations follow the remaining roadmap in [ENTERPRISE_EVOLUT
 4. **Track D — RAG Vector Knowledge Base & Live NVD Stream (Parts 11–13):**
    - Index enterprise remediation history and incremental NVD 2.0 CVE feeds into `ChromaDB` / `pgvector` inside isolated `<<<RETRIEVED_REFERENCE_ONLY>>>` blocks verified by `GroundingEvaluator`.
 5. **Security & Reliability Hardening Sprint ([KNOWN_ISSUES_AND_VULNERABILITIES.md](file:///c:/AI_Advisory/docs/KNOWN_ISSUES_AND_VULNERABILITIES.md)):**
-   - Resolve remaining audited runtime/provider bugs (`BUG-01`, `BUG-03`–`BUG-06`), escape console/HTML XSS surfaces (`SEC-01`, `SEC-02`), restrict wildcard CORS (`SEC-03`), tighten shell argument sanitization (`SEC-05`), and fix remaining normalizer/confidence calibration edge cases (`DATA-01`, `DATA-03`–`DATA-05`).
+   - Resolve remaining audited runtime/provider bugs (`BUG-01`, `BUG-03`–`BUG-06`), escape console/HTML XSS surfaces (`SEC-01`, `SEC-02`), tighten shell argument sanitization (`SEC-05`), and fix remaining normalizer/confidence calibration edge cases (`DATA-01`, `DATA-03`–`DATA-05`).
 
 ---
 
@@ -250,13 +259,16 @@ c:\AI_Advisory\
 ├── pyproject.toml                     # Pytest discovery, optional [ml] extras & project config
 ├── requirements.txt                   # Core pinned dependencies (FastAPI, Pydantic, httpx, Pytest, Rich)
 ├── requirements-ml.txt                # Optional calibrated ML pins (scikit-learn, xgboost, pandas, joblib)
+├── .env.example                       # Provider, SMTP/Gmail, Resend, SendGrid & Email OTP template
+├── server.py                          # Uvicorn dev launcher with automatic .env loading
 ├── cli.py                             # Unified CLI (list, analyze, correlate, attack-paths, query, next-checks, signoff, dispatch, fp-predict, posture-drift)
 ├── models.py                          # Core finding, analysis, Priority, and report models
 ├── scripts/
 │   └── fetch_training_datasets.py     # Part 2: Atomic EPSS, CISA KEV, OWASP Benchmark, Exploit-DB & NVD 2.0 downloader
 ├── api/
-│   ├── auth.py                        # Bearer / X-API-Key constant-time auth & /health probe
-│   └── server.py                      # FastAPI REST endpoints
+│   ├── auth.py                        # Per-session Email OTP manager, signed HttpOnly cookies & Bearer/X-API-Key auth
+│   ├── email_delivery.py              # Pluggable Resend (Idempotency-Key + backoff), SMTP/Gmail, SendGrid & console delivery
+│   └── server.py                      # FastAPI REST endpoints, /health & /api/auth/* session routes
 ├── pipeline/                          # LLM multi-provider engine, JSON repair & batch runner
 ├── grounding/                         # 13 deterministic rules & IBM Granite Guardian 3 verifier
 ├── schema/                            # Provenance contracts & scanner telemetry normalizers
@@ -266,7 +278,7 @@ c:\AI_Advisory\
 │   ├── findings.json                  # 15 enterprise benchmark findings
 │   └── training/                      # Gitignored cached public feeds & fp_training_dataset.csv (manifest.json)
 ├── docs/                              # Milestone 1-6 plans, ENTERPRISE_EVOLUTION_AND_ML_PLAN.md & KNOWN_ISSUES_AND_VULNERABILITIES.md
-├── tests/                             # API, auth, grounding, smoke, JSON repair & Priority tests
+├── tests/                             # API, Email OTP auth, grounding, smoke, JSON repair & Priority tests
 └── ai_advisory/                       # Core Intelligence Package
     ├── models.py                      # Priority enum & domain schemas
     ├── threat_intel/                  # EPSS & CISA KEV clients

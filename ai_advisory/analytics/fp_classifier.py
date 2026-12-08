@@ -7,6 +7,8 @@ and a transparent cold-start domain prior fallback.
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
 import logging
 import math
@@ -136,11 +138,35 @@ class SupervisedFPClassifier:
         self.metrics: ClassifierMetrics = ClassifierMetrics()
         self._sklearn_pipeline: Any = None
         self._sklearn_feature_directions: Dict[str, float] = {}
+        self._joblib_sha256: Optional[str] = None
+        self._joblib_hmac_sha256: Optional[str] = None
         self._load_model()
 
+    @staticmethod
+    def _model_hmac_key() -> bytes:
+        """Return signing key for local joblib artifact integrity verification."""
+        secret = (
+            os.getenv("FP_MODEL_SIGNING_KEY", "").strip()
+            or os.getenv("SESSION_SIGNING_SECRET", "").strip()
+            or os.getenv("API_AUTH_TOKEN", "").strip()
+            or "cybertriage-local-ml-integrity-v1"
+        )
+        return hashlib.sha256(f"fp-joblib:{secret}".encode("utf-8")).digest()
+
+    @classmethod
+    def _compute_artifact_digests(cls, path: str) -> Tuple[str, str]:
+        """Compute (sha256_hex, hmac_sha256_hex) over an artifact file on disk."""
+        with open(path, "rb") as f:
+            raw = f.read()
+        sha = hashlib.sha256(raw).hexdigest()
+        sig = hmac.new(cls._model_hmac_key(), raw, hashlib.sha256).hexdigest()
+        return sha, sig
+
     def _load_model(self) -> None:
-        """Load persisted JSON metadata and optional calibrated sklearn/joblib pipeline."""
+        """Load persisted JSON metadata and HMAC-verified sklearn/joblib pipeline."""
         with self._lock:
+            expected_sha: Optional[str] = None
+            expected_hmac: Optional[str] = None
             if os.path.exists(self.model_path):
                 try:
                     with open(self.model_path, "r", encoding="utf-8") as f:
@@ -156,11 +182,30 @@ class SupervisedFPClassifier:
                         self._sklearn_feature_directions = {str(k): float(v) for k, v in raw_dirs.items()}
                     if isinstance(payload.get("metrics"), dict):
                         self.metrics = ClassifierMetrics.model_validate(payload["metrics"])
+                    expected_sha = payload.get("joblib_sha256")
+                    expected_hmac = payload.get("joblib_hmac_sha256")
+                    self._joblib_sha256 = str(expected_sha) if expected_sha else None
+                    self._joblib_hmac_sha256 = str(expected_hmac) if expected_hmac else None
                 except Exception as e:
                     logger.warning(f"Failed to load persisted FP classifier from {self.model_path}: {e}")
 
             if os.path.exists(self.joblib_path):
                 try:
+                    actual_sha, actual_hmac = self._compute_artifact_digests(self.joblib_path)
+                    allow_unsigned = os.getenv("ALLOW_UNSIGNED_JOBLIB", "false").strip().lower() in {"1", "true", "yes"}
+                    verified = False
+                    if expected_hmac and hmac.compare_digest(actual_hmac, str(expected_hmac)):
+                        verified = True
+                    elif expected_sha and hmac.compare_digest(actual_sha, str(expected_sha)) and not expected_hmac:
+                        verified = True
+                    elif allow_unsigned and not expected_sha and not expected_hmac:
+                        verified = True
+
+                    if not verified:
+                        raise PermissionError(
+                            f"Refusing to deserialize unverified/tampered joblib model at {self.joblib_path}"
+                        )
+
                     import joblib
 
                     self._sklearn_pipeline = joblib.load(self.joblib_path)
@@ -197,6 +242,8 @@ class SupervisedFPClassifier:
                     "weights": self.weights,
                     "feature_directions": self._sklearn_feature_directions,
                     "metrics": self.metrics.model_dump(),
+                    "joblib_sha256": self._joblib_sha256,
+                    "joblib_hmac_sha256": self._joblib_hmac_sha256,
                 }
                 fd, tmp_path = tempfile.mkstemp(prefix=".fp_model_", suffix=".tmp", dir=parent_dir)
                 with os.fdopen(fd, "w", encoding="utf-8") as f:
@@ -227,6 +274,7 @@ class SupervisedFPClassifier:
             joblib.dump(pipeline_obj, tmp_path)
             os.replace(tmp_path, abs_path)
             tmp_path = None
+            self._joblib_sha256, self._joblib_hmac_sha256 = self._compute_artifact_digests(abs_path)
         except Exception:
             if tmp_path and os.path.exists(tmp_path):
                 try:

@@ -71,10 +71,11 @@ class AttackPathNarrator:
             except Exception as e:
                 logger.warning(f"OpenAI attack path narrative generation failed: {e}. Falling back to heuristic.")
 
-        elif self.provider == "anthropic":
-            if not self.anthropic_key:
-                raise ValueError("Anthropic provider requested but ANTHROPIC_API_KEY is not configured.")
-            return await self._generate_with_anthropic(path, findings_context)
+        elif self.provider == "anthropic" and self.anthropic_key:
+            try:
+                return await self._generate_with_anthropic(path, findings_context)
+            except Exception as e:
+                logger.warning(f"Anthropic attack path narrative generation failed: {e}. Falling back to heuristic.")
 
         elif self.provider == "ollama":
             try:

@@ -93,7 +93,12 @@ def _load_findings_and_runner(
 
 
 def _write_export_file(path: str, content: str) -> str:
-    """Ensure destination parent directory exists and write UTF-8 export output."""
+    """Validate path safety (blocking null bytes & relative '..' traversal), ensure parent dir, and write UTF-8."""
+    if not path or "\x00" in path:
+        raise ValueError("Invalid export destination path.")
+    raw = os.path.normpath(path)
+    if not os.path.isabs(path) and (raw == ".." or raw.startswith(".." + os.sep) or (os.sep + "..") in raw):
+        raise ValueError(f"Relative parent traversal is not allowed in export path: {path}")
     abs_path = os.path.abspath(path)
     parent = os.path.dirname(abs_path)
     if parent:
