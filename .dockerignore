@@ -1,20 +1,46 @@
+# Version control & local environments
 .git
 .gitignore
+.venv
+venv
+env
+
+# Secrets & local configuration (pass at runtime via env / secrets)
 .env
-.pytest_cache
-__pycache__
-*.pyc
+.env.*
+!.env.example
+
+# Tests, caches, coverage & IDE files
+tests/
+ai_advisory/tests/
+conftest.py
+.pytest_cache/
+__pycache__/
+**/__pycache__/
+*.py[cod]
 *.pyo
 *.pyd
 .coverage
 htmlcov/
-tests/
-logs/
+.vscode/
+.idea/
+
+# Documentation, diagrams & non-runtime scripts
+*.md
+!README-DOCKER.md
+*.pdf
+docs/
+scripts/
 .postman/
 postman/
-docs/
-*.pdf
+resources.yaml
+
+# Runtime state, logs, benchmark outputs & downloaded ML datasets
+logs/
+data/training/
+benchmark/results/
 output_report.json
-security_ai_report.*
 report_output.json
 test_report.json
+security_ai_report.*
+benchmark_report.*
