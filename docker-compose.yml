@@ -4,8 +4,10 @@ services:
       context: .
       dockerfile: Dockerfile
       args:
-        INSTALL_ML: ${INSTALL_ML:-false}
-    image: cybertriage-ai:2.0.0
+        INSTALL_ML: ${INSTALL_ML:-true}
+        OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5:7b}
+        OLLAMA_GUARDIAN_MODEL: ${OLLAMA_GUARDIAN_MODEL:-}
+    image: cybertriage-ai:3.0.0
     container_name: cybertriage-soc
     restart: unless-stopped
     init: true
@@ -23,18 +25,22 @@ services:
       - ENV=${ENV:-production}
       - PORT=8000
       - HOST=0.0.0.0
+      - HOME=/tmp/ollama-home
       - API_AUTH_TOKEN=${API_AUTH_TOKEN:?API_AUTH_TOKEN must be set in .env or environment}
       - SESSION_SIGNING_SECRET=${SESSION_SIGNING_SECRET:-}
       - FP_MODEL_SIGNING_KEY=${FP_MODEL_SIGNING_KEY:-}
       - CORS_ALLOWED_ORIGINS=${CORS_ALLOWED_ORIGINS:-http://127.0.0.1:8000,http://localhost:8000}
       - AUTH_EMAIL_PROVIDER=${AUTH_EMAIL_PROVIDER:-auto}
       - AUTH_ALLOWED_EMAILS=${AUTH_ALLOWED_EMAILS:-}
+      - AUTH_REQUIRE_ALLOWLIST=${AUTH_REQUIRE_ALLOWLIST:-false}
       - AUTH_COOKIE_SECURE=${AUTH_COOKIE_SECURE:-false}
       - RESEND_API_KEY=${RESEND_API_KEY:-}
-      - LLM_PROVIDER=${LLM_PROVIDER:-offline}
-      - USE_OLLAMA=${USE_OLLAMA:-false}
-      - OLLAMA_HOST=${OLLAMA_HOST:-http://host.docker.internal:11434}
+      - LLM_PROVIDER=${LLM_PROVIDER:-ollama}
+      - USE_OLLAMA=${USE_OLLAMA:-true}
+      - OLLAMA_MODELS=/opt/ollama/models
+      - OLLAMA_HOST=http://127.0.0.1:11434
       - OLLAMA_MODEL=${OLLAMA_MODEL:-qwen2.5:7b}
+      - OLLAMA_GUARDIAN_MODEL=${OLLAMA_GUARDIAN_MODEL:-ibm/granite3-guardian:8b}
       - ENABLE_GRANITE_GUARDIAN=${ENABLE_GRANITE_GUARDIAN:-false}
     tmpfs:
       - /tmp:size=64m,noexec,nosuid,nodev
@@ -43,29 +49,18 @@ services:
       - app_data:/app/data
       - threat_intel_cache:/app/ai_advisory/data
       - benchmark_results:/app/benchmark/results
+      - ollama_models:/opt/ollama/models
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request, sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3).status == 200 else 1)"]
       interval: 30s
       timeout: 5s
       retries: 3
-      start_period: 15s
+      start_period: 25s
     deploy:
       resources:
         limits:
-          memory: 1G
-          cpus: "2.0"
-
-  # Optional sidecar for local containerized Ollama inference:
-  # Run with: docker compose --profile local-llm up -d
-  ollama:
-    profiles: ["local-llm"]
-    image: ollama/ollama:0.6.8
-    container_name: cybertriage-ollama
-    restart: unless-stopped
-    volumes:
-      - ollama_models:/root/.ollama
-    ports:
-      - "127.0.0.1:11434:11434"
+          memory: ${CONTAINER_MEMORY_LIMIT:-8G}
+          cpus: "${CONTAINER_CPU_LIMIT:-4.0}"
 
 volumes:
   app_logs:

@@ -1,40 +1,58 @@
-#!/bin/bash
-set -e
+#!/bin/sh
+set -eu
 
-echo "=========================================================="
-echo " Starting CyberTriage Enterprise AI & Ollama Runtime..."
-echo "=========================================================="
+mkdir -p /app/logs/models /app/logs/dispatches /tmp/ollama-home
 
-mkdir -p /app/logs
+# Seed pre-trained calibrated XGBoost model into persistent volume on first boot
+if [ ! -f /app/logs/models/fp_classifier.joblib ] && [ -f /app/defaults/ml/models/fp_classifier.joblib ]; then
+    cp /app/defaults/ml/models/fp_classifier.joblib /app/logs/models/fp_classifier.joblib
+fi
+if [ ! -f /app/logs/fp_model.json ] && [ -f /app/defaults/ml/fp_model.json ]; then
+    cp /app/defaults/ml/fp_model.json /app/logs/fp_model.json
+fi
 
-# 1. Start Ollama in the background if enabled
-if [ "${USE_OLLAMA}" = "true" ] || [ "${LLM_PROVIDER}" = "ollama" ]; then
-    echo "[*] Starting Ollama server..."
+OLLAMA_PID=""
+UVICORN_PID=""
+
+cleanup() {
+    if [ -n "${UVICORN_PID}" ]; then
+        kill -TERM "${UVICORN_PID}" 2>/dev/null || true
+    fi
+    if [ -n "${OLLAMA_PID}" ]; then
+        kill -TERM "${OLLAMA_PID}" 2>/dev/null || true
+    fi
+}
+trap cleanup TERM INT
+
+# Start embedded Ollama server if enabled
+if [ "${USE_OLLAMA:-true}" = "true" ] || [ "${LLM_PROVIDER:-ollama}" = "ollama" ]; then
+    echo "[*] Starting embedded Ollama runtime (OLLAMA_MODELS=${OLLAMA_MODELS:-/opt/ollama/models})..."
     ollama serve > /app/logs/ollama.log 2>&1 &
     OLLAMA_PID=$!
 
-    echo "[*] Waiting for Ollama engine to initialize..."
-    for i in $(seq 1 30); do
-        if curl -s http://127.0.0.1:11434/api/tags > /dev/null 2>&1; then
-            echo "[+] Ollama server is UP and responsive."
-            break
-        fi
-        sleep 1
-    done
-
-    MODEL_NAME="${OLLAMA_MODEL:-qwen2.5:7b}"
-    echo "[*] Verifying model availability: ${MODEL_NAME}..."
-    if ! ollama list | grep -q "${MODEL_NAME}"; then
-        echo "[*] Model '${MODEL_NAME}' not found in image cache. Pulling now..."
-        ollama pull "${MODEL_NAME}"
-        echo "[+] Model '${MODEL_NAME}' pulled successfully."
-    else
-        echo "[+] Model '${MODEL_NAME}' verified in local cache."
-    fi
+    python -c "
+import time, urllib.request, sys
+for _ in range(30):
+    try:
+        if urllib.request.urlopen('http://127.0.0.1:11434/api/tags', timeout=1).status == 200:
+            sys.exit(0)
+    except Exception:
+        time.sleep(0.5)
+sys.exit(1)
+" && echo "[+] Embedded Ollama engine ready." || echo "[!] Warning: Ollama did not respond within 15s; continuing with fallback."
 fi
 
-# 2. Start FastAPI Server
 PORT="${PORT:-8000}"
 HOST="${HOST:-0.0.0.0}"
-echo "[*] Starting CyberTriage Web & API server on http://${HOST}:${PORT}..."
-exec uvicorn api.server:app --host "${HOST}" --port "${PORT}"
+echo "[*] Starting CyberTriage AI v3 server on http://${HOST}:${PORT}..."
+uvicorn api.server:app --host "${HOST}" --port "${PORT}" --proxy-headers --no-server-header &
+UVICORN_PID=$!
+
+set +e
+wait "${UVICORN_PID}"
+EXIT_CODE=$?
+cleanup
+if [ -n "${OLLAMA_PID}" ]; then
+    wait "${OLLAMA_PID}" 2>/dev/null || true
+fi
+exit "${EXIT_CODE}"

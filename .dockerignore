@@ -35,8 +35,12 @@ scripts/
 postman/
 resources.yaml
 
-# Runtime state, logs, benchmark outputs & downloaded ML datasets
-logs/
+# Runtime state, logs & benchmark outputs (keep only pre-trained XGBoost model artifacts)
+logs/*
+!logs/fp_model.json
+!logs/models
+logs/models/*
+!logs/models/fp_classifier.joblib
 data/training/
 benchmark/results/
 output_report.json
